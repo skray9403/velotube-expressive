@@ -1,0 +1,350 @@
+package com.velotube.model
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+
+@Immutable
+data class Channel(
+    val id: String,
+    val name: String,
+    val handle: String,
+    val initials: String,
+    val subscriberCount: String,
+    val accentColor: Color
+)
+
+@Immutable
+data class SponsorSegment(
+    val startFraction: Float,
+    val endFraction: Float,
+    val label: String = "Sponsor"
+)
+
+@Immutable
+data class VideoComment(
+    val id: String,
+    val author: String,
+    val age: String,
+    val text: String
+)
+
+@Immutable
+data class Video(
+    val id: String,
+    val channelId: String,
+    val title: String,
+    val durationSec: Int,
+    val initialProgress: Float,
+    val viewsLabel: String,
+    val ageLabel: String,
+    val isToday: Boolean,
+    val is4kHdr: Boolean,
+    val isLongForm: Boolean,
+    val tag: String,
+    val qualityBadge: String,
+    val likesCount: Int,
+    val dislikesCount: Int,
+    val captionLine: String,
+    val artworkGradient: List<Color>,
+    val ambientGlow: Color,
+    val sponsorSegment: SponsorSegment? = null
+) {
+    val durationFormatted: String
+        get() = formatTime(durationSec)
+
+    fun remainingMinutes(progress: Float): Int {
+        val remainingSec = ((1f - progress.coerceIn(0f, 1f)) * durationSec).toInt()
+        return (remainingSec / 60).coerceAtLeast(1)
+    }
+}
+
+@Immutable
+data class Playlist(
+    val id: String,
+    val name: String,
+    val videoIds: List<String>
+)
+
+enum class FeedFilter(val label: String) {
+    ALL("All"),
+    TODAY("Today"),
+    UNWATCHED("Unwatched"),
+    FOUR_K_HDR("4K HDR"),
+    LONG_FORM("Long-form")
+}
+
+sealed interface VeloTubeRoute {
+    data object Home : VeloTubeRoute
+    data object Library : VeloTubeRoute
+    data object Search : VeloTubeRoute
+    data class Watch(val videoId: String) : VeloTubeRoute
+    data class ChannelDetail(val channelId: String) : VeloTubeRoute
+    data object Settings : VeloTubeRoute
+}
+
+@Immutable
+data class VeloTubeSettings(
+    val liveSubscriptionSync: Boolean = true,
+    val watchHistorySync: Boolean = true,
+    val sponsorBlockAutoSkip: Boolean = true,
+    val returnYouTubeDislike: Boolean = true,
+    val pausableComposition120Hz: Boolean = true,
+    val http3CronetPrewarm: Boolean = true
+)
+
+@Immutable
+data class VeloTubeUiState(
+    val backStack: List<VeloTubeRoute> = listOf(VeloTubeRoute.Home),
+    val channels: List<Channel> = SampleData.channels,
+    val videos: List<Video> = SampleData.videos,
+    val hiddenVideoIds: Set<String> = emptySet(),
+    val progressByVideoId: Map<String, Float> = SampleData.videos.associate { it.id to it.initialProgress },
+    val watchLaterIds: List<String> = listOf("v2", "v4"),
+    val likedIds: Set<String> = setOf("v1"),
+    val subscribedChannelIds: Set<String> = SampleData.channels.map { it.id }.toSet(),
+    val playlists: List<Playlist> = SampleData.playlists,
+    val commentsByVideoId: Map<String, List<VideoComment>> = SampleData.comments,
+    val activeFilter: FeedFilter = FeedFilter.ALL,
+    val searchQuery: String = "",
+    val activeVideoId: String? = null,
+    val isPlaying: Boolean = false,
+    val captionsEnabled: Boolean = false,
+    val isFullscreen: Boolean = false,
+    val isSyncing: Boolean = false,
+    val lastSyncedLabel: String = "Synced",
+    val settings: VeloTubeSettings = VeloTubeSettings(),
+    val contextMenuVideoId: String? = null
+) {
+    val currentRoute: VeloTubeRoute
+        get() = backStack.last()
+
+    val previousRoute: VeloTubeRoute?
+        get() = backStack.dropLast(1).lastOrNull()
+
+    val visibleVideos: List<Video>
+        get() = videos.filterNot { it.id in hiddenVideoIds }
+
+    val activeVideo: Video?
+        get() = activeVideoId?.let { id -> videos.find { it.id == id } }
+
+    val showSearchFab: Boolean
+        get() = currentRoute is VeloTubeRoute.Home ||
+            currentRoute is VeloTubeRoute.Library ||
+            currentRoute is VeloTubeRoute.ChannelDetail
+
+    val showMiniPlayer: Boolean
+        get() = activeVideoId != null && currentRoute !is VeloTubeRoute.Watch
+
+    fun channelFor(channelId: String): Channel =
+        channels.firstOrNull { it.id == channelId } ?: channels.first()
+
+    fun progressFor(videoId: String): Float =
+        progressByVideoId[videoId] ?: 0f
+
+    fun continueWatchingVideos(): List<Video> =
+        visibleVideos.filter { progressFor(it.id) in 0.05f..0.95f }
+
+    fun watchLaterVideos(): List<Video> =
+        watchLaterIds.mapNotNull { id -> visibleVideos.find { it.id == id } }
+
+    fun filteredSubscriptions(): List<Video> = visibleVideos.filter { video ->
+        when (activeFilter) {
+            FeedFilter.ALL -> true
+            FeedFilter.TODAY -> video.isToday
+            FeedFilter.UNWATCHED -> progressFor(video.id) < 0.05f
+            FeedFilter.FOUR_K_HDR -> video.is4kHdr
+            FeedFilter.LONG_FORM -> video.isLongForm
+        }
+    }
+
+    fun searchResults(): List<Video> {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) return visibleVideos
+        return visibleVideos.filter { video ->
+            val channel = channelFor(video.channelId)
+            video.title.lowercase().contains(q) ||
+                channel.name.lowercase().contains(q) ||
+                video.tag.lowercase().contains(q)
+        }
+    }
+}
+
+fun formatTime(totalSeconds: Int): String {
+    val clamped = totalSeconds.coerceAtLeast(0)
+    val mins = clamped / 60
+    val secs = clamped % 60
+    return "$mins:${secs.toString().padStart(2, '0')}"
+}
+
+fun formatCount(value: Int): String = when {
+    value >= 1_000_000 -> String.format("%.1fM", value / 1_000_000f)
+    value >= 1_000 -> String.format("%.1fK", value / 1_000f)
+    else -> value.toString()
+}
+
+object SampleData {
+    val channels = listOf(
+        Channel(
+            id = "c1",
+            name = "Atelier Hardware",
+            handle = "@atelierhw",
+            initials = "AH",
+            subscriberCount = "1.42M subscribers",
+            accentColor = Color(0xFF7C8CFF)
+        ),
+        Channel(
+            id = "c2",
+            name = "Kuro Film Lab",
+            handle = "@kurofilmlab",
+            initials = "KF",
+            subscriberCount = "684K subscribers",
+            accentColor = Color(0xFF38BDF8)
+        ),
+        Channel(
+            id = "c3",
+            name = "Acoustic Bench",
+            handle = "@acousticbench",
+            initials = "AB",
+            subscriberCount = "412K subscribers",
+            accentColor = Color(0xFFF59E0B)
+        ),
+        Channel(
+            id = "c4",
+            name = "Frame & Horizon",
+            handle = "@framehorizon",
+            initials = "FH",
+            subscriberCount = "920K subscribers",
+            accentColor = Color(0xFF34D399)
+        )
+    )
+
+    val videos = listOf(
+        Video(
+            id = "v1",
+            channelId = "c1",
+            title = "Inside Modern Tactile Hardware: Why Matte Surfaces Win",
+            durationSec = 24 * 60 + 20,
+            initialProgress = 0.42f,
+            viewsLabel = "312K views",
+            ageLabel = "3h ago",
+            isToday = true,
+            is4kHdr = true,
+            isLongForm = true,
+            tag = "4K HDR",
+            qualityBadge = "AV1 4K HDR",
+            likesCount = 18_400,
+            dislikesCount = 210,
+            captionLine = "Bead-blasted aluminum diffuses specular glare while preserving micro-texture.",
+            artworkGradient = listOf(Color(0xFF28314E), Color(0xFF141927), Color(0xFF3B2846)),
+            ambientGlow = Color(0xFF6378FF),
+            sponsorSegment = SponsorSegment(startFraction = 0.50f, endFraction = 0.59f)
+        ),
+        Video(
+            id = "v2",
+            channelId = "c2",
+            title = "Tokyo After Rain: 35mm Anamorphic Night Architecture",
+            durationSec = 18 * 60 + 45,
+            initialProgress = 0.68f,
+            viewsLabel = "198K views",
+            ageLabel = "7h ago",
+            isToday = true,
+            is4kHdr = true,
+            isLongForm = false,
+            tag = "4K HDR",
+            qualityBadge = "AV1 4K HDR",
+            likesCount = 14_200,
+            dislikesCount = 132,
+            captionLine = "Wet asphalt acts as a secondary bounce card for sodium vapor highlights.",
+            artworkGradient = listOf(Color(0xFF12364C), Color(0xFF0E1726), Color(0xFF2E1A3B)),
+            ambientGlow = Color(0xFF38BDF8),
+            sponsorSegment = SponsorSegment(startFraction = 0.72f, endFraction = 0.78f)
+        ),
+        Video(
+            id = "v3",
+            channelId = "c3",
+            title = "Machined Titanium IEMs: Acoustic Decay & Frequency Curves",
+            durationSec = 15 * 60 + 40,
+            initialProgress = 0.18f,
+            viewsLabel = "89K views",
+            ageLabel = "1d ago",
+            isToday = false,
+            is4kHdr = false,
+            isLongForm = false,
+            tag = "Audio Lab",
+            qualityBadge = "VP9 1440p",
+            likesCount = 6_840,
+            dislikesCount = 94,
+            captionLine = "Damping the rear acoustic chamber trims 6 kHz ringing by 4.2 dB.",
+            artworkGradient = listOf(Color(0xFF473118), Color(0xFF1C1714), Color(0xFF2C231D)),
+            ambientGlow = Color(0xFFF59E0B),
+            sponsorSegment = null
+        ),
+        Video(
+            id = "v4",
+            channelId = "c4",
+            title = "Dolomites at First Light — 120fps Alpine Aerial Essay",
+            durationSec = 30 * 60 + 10,
+            initialProgress = 0.0f,
+            viewsLabel = "540K views",
+            ageLabel = "2d ago",
+            isToday = false,
+            is4kHdr = true,
+            isLongForm = true,
+            tag = "4K 120FPS",
+            qualityBadge = "AV1 4K 120",
+            likesCount = 42_900,
+            dislikesCount = 308,
+            captionLine = "Alpenglow crosses the eastern ridgeline in less than four minutes.",
+            artworkGradient = listOf(Color(0xFF153E36), Color(0xFF0E1D24), Color(0xFF1E2B44)),
+            ambientGlow = Color(0xFF34D399),
+            sponsorSegment = SponsorSegment(startFraction = 0.24f, endFraction = 0.31f)
+        )
+    )
+
+    val playlists = listOf(
+        Playlist(id = "p1", name = "Design & Tech", videoIds = listOf("v1", "v2")),
+        Playlist(id = "p2", name = "Audio & IEMs", videoIds = listOf("v3")),
+        Playlist(id = "p3", name = "Offline Queue", videoIds = listOf("v4"))
+    )
+
+    val comments = mapOf(
+        "v1" to listOf(
+            VideoComment(
+                id = "cm1",
+                author = "Maya Lin",
+                age = "1h ago",
+                text = "The macro breakdown of bead-blasted vs. satin anodizing at 11:20 is spot on."
+            ),
+            VideoComment(
+                id = "cm2",
+                author = "Devon K.",
+                age = "2h ago",
+                text = "Finally a hardware review that measures surface reflectance instead of guessing."
+            )
+        ),
+        "v2" to listOf(
+            VideoComment(
+                id = "cm3",
+                author = "Kenji Sato",
+                age = "4h ago",
+                text = "Those halation highlights on the Shinjuku crosswalks look straight out of 1995."
+            )
+        ),
+        "v3" to listOf(
+            VideoComment(
+                id = "cm4",
+                author = "Aria Patel",
+                age = "12h ago",
+                text = "Appreciate the waterfall decay plot alongside the raw frequency response."
+            )
+        ),
+        "v4" to listOf(
+            VideoComment(
+                id = "cm5",
+                author = "Luca Moretti",
+                age = "1d ago",
+                text = "Watching this on an OLED at 120 Hz is unreal. Incredible color grading."
+            )
+        )
+    )
+}
