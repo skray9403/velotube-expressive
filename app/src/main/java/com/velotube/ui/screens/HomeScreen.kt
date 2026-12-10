@@ -14,8 +14,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
+import com.velotube.ui.components.ExpressiveTogglePill
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -110,21 +109,13 @@ fun HomeScreen(
                 ) {
                     items(FeedFilter.entries, key = { it.name }) { filter ->
                         val selected = state.activeFilter == filter
-                        ToggleButton(
+                        ExpressiveTogglePill(
                             checked = selected,
                             onCheckedChange = { onSelectFilter(filter) },
-                            shapes = ToggleButtonDefaults.shapes(
-                                shape = CircleShape,
-                                pressedShape = MaterialTheme.shapes.small,
-                                checkedShape = CircleShape
-                            ),
-                            colors = ToggleButtonDefaults.toggleButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                checkedContainerColor = MaterialTheme.colorScheme.primary,
-                                checkedContentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            checkedContainerColor = MaterialTheme.colorScheme.primary,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimary
                         ) {
                             Text(
                                 text = filter.label,

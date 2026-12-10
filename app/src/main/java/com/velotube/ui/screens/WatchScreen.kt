@@ -51,8 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
+import com.velotube.ui.components.ExpressiveTogglePill
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -193,21 +192,13 @@ fun WatchScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    ToggleButton(
+                    ExpressiveTogglePill(
                         checked = isSubscribed,
                         onCheckedChange = { onToggleSubscribe(channel.id) },
-                        shapes = ToggleButtonDefaults.shapes(
-                            shape = CircleShape,
-                            pressedShape = MaterialTheme.shapes.small,
-                            checkedShape = CircleShape
-                        ),
-                        colors = ToggleButtonDefaults.toggleButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            checkedContentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        checkedContentColor = MaterialTheme.colorScheme.onSurface
                     ) {
                         Text(
                             text = if (isSubscribed) "Subscribed" else "Subscribe",
@@ -224,21 +215,13 @@ fun WatchScreen(
                 ) {
                     item(key = "like_chip") {
                         val likeDisplay = formatCount(video.likesCount + if (isLiked) 1 else 0)
-                        ToggleButton(
+                        ExpressiveTogglePill(
                             checked = isLiked,
                             onCheckedChange = { onToggleLike(video.id) },
-                            shapes = ToggleButtonDefaults.shapes(
-                                shape = CircleShape,
-                                pressedShape = MaterialTheme.shapes.small,
-                                checkedShape = CircleShape
-                            ),
-                            colors = ToggleButtonDefaults.toggleButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ThumbUp,
@@ -266,21 +249,13 @@ fun WatchScreen(
                     }
 
                     item(key = "watch_later_chip") {
-                        ToggleButton(
+                        ExpressiveTogglePill(
                             checked = isInWatchLater,
                             onCheckedChange = { onToggleWatchLater(video.id) },
-                            shapes = ToggleButtonDefaults.shapes(
-                                shape = CircleShape,
-                                pressedShape = MaterialTheme.shapes.small,
-                                checkedShape = CircleShape
-                            ),
-                            colors = ToggleButtonDefaults.toggleButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                checkedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                checkedContentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            checkedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            checkedContentColor = MaterialTheme.colorScheme.onTertiaryContainer
                         ) {
                             Icon(
                                 imageVector = if (isInWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,

@@ -1032,3 +1032,46 @@ private fun ContextMenuRow(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressiveTogglePill(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    checkedContainerColor: Color = MaterialTheme.colorScheme.primary,
+    checkedContentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
+) {
+    val bg by animateColorAsState(
+        targetValue = if (checked) checkedContainerColor else containerColor,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pillBg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (checked) checkedContentColor else contentColor,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pillFg"
+    )
+    val corner by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (checked) 14.dp else 22.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "pillCorner"
+    )
+    Surface(
+        onClick = { onCheckedChange(!checked) },
+        shape = RoundedCornerShape(corner),
+        color = bg,
+        contentColor = fg,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            content = content
+        )
+    }
+}

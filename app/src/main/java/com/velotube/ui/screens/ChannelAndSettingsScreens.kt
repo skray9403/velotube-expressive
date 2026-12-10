@@ -17,8 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
+import com.velotube.ui.components.ExpressiveTogglePill
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,21 +80,13 @@ fun ChannelScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    ToggleButton(
+                    ExpressiveTogglePill(
                         checked = isSubscribed,
                         onCheckedChange = { onToggleSubscribe(channel.id) },
-                        shapes = ToggleButtonDefaults.shapes(
-                            shape = CircleShape,
-                            pressedShape = MaterialTheme.shapes.small,
-                            checkedShape = CircleShape
-                        ),
-                        colors = ToggleButtonDefaults.toggleButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            checkedContentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        checkedContentColor = MaterialTheme.colorScheme.onSurface
                     ) {
                         Text(
                             text = if (isSubscribed) "Subscribed" else "Subscribe",
