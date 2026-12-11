@@ -85,6 +85,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.velotube.model.Channel
 import com.velotube.model.Playlist
 import com.velotube.model.VeloTubeRoute
@@ -1113,32 +1116,96 @@ fun ExpressiveTogglePill(
 @Composable
 fun VeloTubeBottomNavBar(
     currentRoute: VeloTubeRoute,
+    visible: Boolean,
     onSelectTab: (VeloTubeRoute) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 0.dp,
+    val haptics = LocalHapticFeedback.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val slideOffsetPx = remember(density) { with(density) { 104.dp.toPx() } }
+    val showProgress = animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 580f),
+        label = "floatingDockShow"
+    )
+
+    val tabs = remember {
+        listOf(
+            Triple(VeloTubeRoute.Home, VeloIcons.Subscriptions, "Home"),
+            Triple(VeloTubeRoute.Search, VeloIcons.Search, "Search"),
+            Triple(VeloTubeRoute.Library, VeloIcons.VideoLibrary, "You")
+        )
+    }
+
+    Box(
+        contentAlignment = Alignment.BottomCenter,
         modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(bottom = 12.dp)
+            .graphicsLayer {
+                val p = showProgress.value
+                translationY = (1f - p) * slideOffsetPx
+                val s = 0.86f + (0.14f * p)
+                scaleX = s
+                scaleY = s
+                alpha = p.coerceIn(0f, 1f)
+            }
     ) {
-        NavigationBarItem(
-            selected = currentRoute is VeloTubeRoute.Home,
-            onClick = { onSelectTab(VeloTubeRoute.Home) },
-            icon = { Icon(VeloIcons.Subscriptions, contentDescription = null) },
-            label = { Text("Home") }
-        )
-        NavigationBarItem(
-            selected = currentRoute is VeloTubeRoute.Search,
-            onClick = { onSelectTab(VeloTubeRoute.Search) },
-            icon = { Icon(VeloIcons.Search, contentDescription = null) },
-            label = { Text("Search") }
-        )
-        NavigationBarItem(
-            selected = currentRoute is VeloTubeRoute.Library,
-            onClick = { onSelectTab(VeloTubeRoute.Library) },
-            icon = { Icon(VeloIcons.VideoLibrary, contentDescription = null) },
-            label = { Text("You") }
-        )
+        Surface(
+            color = Color(0xEB17191E),
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            shadowElevation = 14.dp
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .height(52.dp)
+                    .padding(horizontal = 6.dp)
+            ) {
+                tabs.forEach { (route, icon, desc) ->
+                    val selected = when (route) {
+                        is VeloTubeRoute.Home -> currentRoute is VeloTubeRoute.Home
+                        is VeloTubeRoute.Search -> currentRoute is VeloTubeRoute.Search
+                        is VeloTubeRoute.Library -> currentRoute is VeloTubeRoute.Library
+                        else -> false
+                    }
+                    val pillScale by animateFloatAsState(
+                        targetValue = if (selected) 1f else 0.92f,
+                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 750f),
+                        label = "tabScale_$desc"
+                    )
+                    Surface(
+                        onClick = {
+                            if (visible) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectTab(route)
+                            }
+                        },
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .width(56.dp)
+                            .graphicsLayer {
+                                scaleX = pillScale
+                                scaleY = pillScale
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = desc,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

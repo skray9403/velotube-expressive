@@ -16,15 +16,15 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Accept Android SDK Licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/sdkmanager" --licenses >/dev/null 2>&1 || true
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
-      - name: Upload Debug APK
+      - name: Build Release APK (R8 Optimized)
+        run: gradle :app:assembleRelease --stacktrace
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: velotube-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: velotube-release-apk
+          path: app/build/outputs/apk/release/app-release.apk

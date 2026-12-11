@@ -29,6 +29,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -245,7 +250,21 @@ private fun RouteScaffold(
         state.channelFor(it.channelId).name
     }
     val showBottomBar = route !is VeloTubeRoute.Settings
+    var dockVisible by remember(route) { mutableStateOf(true) }
+    val dockScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -8f && dockVisible) {
+                    dockVisible = false
+                } else if (available.y > 8f && !dockVisible) {
+                    dockVisible = true
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -267,18 +286,11 @@ private fun RouteScaffold(
                     onCastClick = viewModel::notifyCastPrompt
                 )
             }
-        },
-        bottomBar = {
-            if (showBottomBar && !state.isFullscreen) {
-                VeloTubeBottomNavBar(
-                    currentRoute = route,
-                    onSelectTab = viewModel::selectTopLevelTab
-                )
-            }
         }
     ) { innerPadding ->
         val contentModifier = Modifier
             .fillMaxSize()
+            .nestedScroll(dockScrollConnection)
             .padding(top = innerPadding.calculateTopPadding())
 
         val spatialIntSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
@@ -361,5 +373,14 @@ private fun RouteScaffold(
                 }
             }
         }
+    }
+    if (showBottomBar && !state.isFullscreen) {
+        VeloTubeBottomNavBar(
+            currentRoute = route,
+            visible = dockVisible && !state.isPlayerExpanded,
+            onSelectTab = viewModel::selectTopLevelTab,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
     }
 }

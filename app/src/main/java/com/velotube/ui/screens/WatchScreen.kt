@@ -615,7 +615,7 @@ fun PersistentYouTubePlayerOverlay(
             val sysBarsPadding = WindowInsets.systemBars.asPaddingValues()
             val statusBarTop = sysBarsPadding.calculateTopPadding()
             val navBarBottom = sysBarsPadding.calculateBottomPadding()
-            val entry = entryProgress.value.coerceIn(0f, 1f)
+            // entryProgress.value read strictly inside graphicsLayer/offset lambdas (zero recomposition during open)
 
             // Expanded 16:9 top player dimensions
             val expandedPlayerW = screenW
@@ -627,7 +627,7 @@ fun PersistentYouTubePlayerOverlay(
             val pipH = 115.dp
             val pipMarginH = 12.dp
             val pipTopY = statusBarTop + 12.dp
-            val pipBottomY = (screenH - pipH - navBarBottom - 94.dp).coerceAtLeast(pipTopY)
+            val pipBottomY = (screenH - pipH - navBarBottom - 76.dp).coerceAtLeast(pipTopY)
             val pipStartX = pipMarginH
             val pipEndX = (screenW - pipW - pipMarginH).coerceAtLeast(pipStartX)
 
@@ -660,8 +660,9 @@ fun PersistentYouTubePlayerOverlay(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = ((1f - p * 1.15f) * entry).coerceIn(0f, 1f)
-                            translationY = (1f - entry) * entryRisePx
+                            val e = entryProgress.value.coerceIn(0f, 1f)
+                            alpha = ((1f - collapseProgress.value * 1.15f) * e).coerceIn(0f, 1f)
+                            translationY = (1f - e) * entryRisePx
                         }
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -724,16 +725,17 @@ fun PersistentYouTubePlayerOverlay(
                             x = with(density) { currentPlayerX.roundToPx() } + (pipDragX.value * p).roundToInt(),
                             y = with(density) { currentPlayerY.roundToPx() } +
                                 (pipDragY.value * p).roundToInt() +
-                                ((1f - entry) * entryRisePx).roundToInt()
+                                ((1f - entryProgress.value.coerceIn(0f, 1f)) * entryRisePx).roundToInt()
                         )
                     }
                     .width(currentPlayerW)
                     .height(currentPlayerH)
                     .graphicsLayer {
-                        val s = 0.96f + (0.04f * entry)
+                        val e = entryProgress.value.coerceIn(0f, 1f)
+                        val s = 0.96f + (0.04f * e)
                         scaleX = s
                         scaleY = s
-                        alpha = entry
+                        alpha = e
                     }
                     .shadow(
                         elevation = lerp(0.dp, 18.dp, p),
