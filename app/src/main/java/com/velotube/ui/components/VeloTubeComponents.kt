@@ -488,7 +488,7 @@ fun VideoThumbnailArtwork(
 fun ContinueWatchingCard(
     video: Video,
     channel: Channel,
-    progressProvider: () -> Float,
+    progress: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -530,7 +530,7 @@ fun ContinueWatchingCard(
                     )
                 }
                 LinearWavyProgressIndicator(
-                    progress = { progressProvider().coerceIn(0f, 1f) },
+                    progress = { progress.coerceIn(0f, 1f) },
                     amplitude = { 0f },
                     color = extendedColors.brandRed,
                     trackColor = Color.White.copy(alpha = 0.22f),
@@ -624,7 +624,7 @@ fun WatchLaterCard(
 fun SubscriptionVideoCard(
     video: Video,
     channel: Channel,
-    progressProvider: () -> Float,
+    progress: Float,
     showSponsorBadge: Boolean,
     onVideoClick: () -> Unit,
     onChannelClick: (() -> Unit)? = null,
