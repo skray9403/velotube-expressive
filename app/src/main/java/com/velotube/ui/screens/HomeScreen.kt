@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.velotube.ui.components.ExpressiveTogglePill
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.velotube.model.FeedFilter
@@ -35,9 +36,9 @@ fun HomeScreen(
     onOpenVideoMenu: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val continueWatching = state.continueWatchingVideos()
-    val watchLater = state.watchLaterVideos()
-    val subscriptions = state.filteredSubscriptions()
+    val continueWatching = remember(state.visibleVideos) { state.continueWatchingVideos() }
+    val watchLater = remember(state.visibleVideos, state.watchLaterIds) { state.watchLaterVideos() }
+    val subscriptions = remember(state.visibleVideos, state.activeFilter) { state.filteredSubscriptions() }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -153,7 +154,7 @@ fun HomeScreen(
                 }
             }
         } else {
-            items(subscriptions, key = { "sub_${it.id}" }) { video ->
+            items(subscriptions, key = { "sub_${it.id}" }, contentType = { "video_card" }) { video ->
                 SubscriptionVideoCard(
                     video = video,
                     channel = state.channelFor(video.channelId),

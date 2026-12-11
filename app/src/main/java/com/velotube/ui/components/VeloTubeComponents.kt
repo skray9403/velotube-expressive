@@ -3,7 +3,6 @@ package com.velotube.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.LaunchedEffect
@@ -19,7 +18,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.velotube.data.ThumbnailCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,24 +42,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.ClosedCaptionOff
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.NotInterested
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -126,7 +111,7 @@ fun VeloTubeTopBar(
             if (route is VeloTubeRoute.ChannelDetail || route is VeloTubeRoute.Settings) {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = VeloIcons.ArrowBack,
                         contentDescription = "Navigate back"
                     )
                 }
@@ -146,7 +131,7 @@ fun VeloTubeTopBar(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
+                                    imageVector = VeloIcons.PlayArrow,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp)
@@ -227,9 +212,9 @@ fun VeloTubeTopBar(
                     IconButton(onClick = onToggleCaptions) {
                         Icon(
                             imageVector = if (captionsEnabled) {
-                                Icons.Rounded.ClosedCaption
+                                VeloIcons.ClosedCaption
                             } else {
-                                Icons.Rounded.ClosedCaptionOff
+                                VeloIcons.ClosedCaptionOff
                             },
                             contentDescription = if (captionsEnabled) "Turn off captions" else "Turn on captions",
                             tint = if (captionsEnabled) {
@@ -241,7 +226,7 @@ fun VeloTubeTopBar(
                     }
                     IconButton(onClick = onCastClick) {
                         Icon(
-                            imageVector = Icons.Rounded.Cast,
+                            imageVector = VeloIcons.Cast,
                             contentDescription = "Cast video"
                         )
                     }
@@ -373,7 +358,7 @@ private fun SearchPillField(
                 .padding(horizontal = 14.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.Search,
+                imageVector = VeloIcons.Search,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
@@ -408,7 +393,7 @@ private fun SearchPillField(
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = VeloIcons.Close,
                         contentDescription = "Clear search",
                         modifier = Modifier.size(16.dp)
                     )
@@ -459,28 +444,40 @@ fun VideoThumbnailArtwork(
     video: Video,
     modifier: Modifier = Modifier
 ) {
+    val url = video.thumbnailUrl
+    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(url?.let { ThumbnailCache.get(it) }) }
+    LaunchedEffect(url) {
+        if (url != null && bitmap == null) {
+            bitmap = ThumbnailCache.load(url)
+        }
+    }
+
     Box(
-        modifier = modifier.background(
-            Brush.linearGradient(colors = video.artworkGradient)
-        )
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        video.ambientGlow.copy(alpha = 0.42f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.72f, size.height * 0.3f),
-                    radius = size.maxDimension * 0.65f
-                ),
-                radius = size.maxDimension * 0.65f,
-                center = Offset(size.width * 0.72f, size.height * 0.3f)
+        modifier = modifier.drawWithCache {
+            val baseBrush = Brush.linearGradient(colors = video.artworkGradient)
+            val glowCenter = Offset(size.width * 0.72f, size.height * 0.3f)
+            val glowRadius = size.maxDimension * 0.65f
+            val glowBrush = Brush.radialGradient(
+                colors = listOf(video.ambientGlow.copy(alpha = 0.42f), Color.Transparent),
+                center = glowCenter,
+                radius = glowRadius
             )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.05f),
-                radius = size.minDimension * 0.36f,
-                center = Offset(size.width * 0.22f, size.height * 0.78f)
+            val accentCenter = Offset(size.width * 0.22f, size.height * 0.78f)
+            val accentRadius = size.minDimension * 0.36f
+            onDrawBehind {
+                drawRect(brush = baseBrush)
+                drawCircle(brush = glowBrush, radius = glowRadius, center = glowCenter)
+                drawCircle(color = Color.White.copy(alpha = 0.05f), radius = accentRadius, center = accentCenter)
+            }
+        }
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
         }
     }
@@ -491,7 +488,7 @@ fun VideoThumbnailArtwork(
 fun ContinueWatchingCard(
     video: Video,
     channel: Channel,
-    progress: Float,
+    progressProvider: () -> Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -533,7 +530,7 @@ fun ContinueWatchingCard(
                     )
                 }
                 LinearWavyProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
+                    progress = { progressProvider().coerceIn(0f, 1f) },
                     amplitude = { 0f },
                     color = extendedColors.brandRed,
                     trackColor = Color.White.copy(alpha = 0.22f),
@@ -627,7 +624,7 @@ fun WatchLaterCard(
 fun SubscriptionVideoCard(
     video: Video,
     channel: Channel,
-    progress: Float,
+    progressProvider: () -> Float,
     showSponsorBadge: Boolean,
     onVideoClick: () -> Unit,
     onChannelClick: (() -> Unit)? = null,
@@ -730,7 +727,7 @@ fun SubscriptionVideoCard(
                 }
                 IconButton(onClick = onMenuClick) {
                     Icon(
-                        imageVector = Icons.Rounded.MoreVert,
+                        imageVector = VeloIcons.MoreVert,
                         contentDescription = "More options for ${video.title}",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -810,13 +807,13 @@ fun FloatingMiniPlayer(
                     }
                     IconButton(onClick = onTogglePlayPause) {
                         Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            imageVector = if (isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play"
                         )
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = VeloIcons.Close,
                             contentDescription = "Dismiss mini-player"
                         )
                     }
@@ -913,7 +910,7 @@ fun LayeredVideoContextMenu(
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Close,
+                                            imageVector = VeloIcons.Close,
                                             contentDescription = "Close playlists",
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -936,7 +933,7 @@ fun LayeredVideoContextMenu(
                                         )
                                         if (contains) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Check,
+                                                imageVector = VeloIcons.Check,
                                                 contentDescription = "Included",
                                                 tint = MaterialTheme.colorScheme.tertiary
                                             )
@@ -971,7 +968,7 @@ fun LayeredVideoContextMenu(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             ContextMenuRow(
-                                icon = Icons.Rounded.Schedule,
+                                icon = VeloIcons.Schedule,
                                 label = if (isInWatchLater) "Remove from Watch later" else "Save to Watch later",
                                 onClick = {
                                     onToggleWatchLater()
@@ -979,14 +976,14 @@ fun LayeredVideoContextMenu(
                                 }
                             )
                             ContextMenuRow(
-                                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                icon = VeloIcons.PlaylistAdd,
                                 label = "Add to playlist",
-                                trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                trailingIcon = VeloIcons.ChevronRight,
                                 onClick = { showPlaylistsSubmenu = !showPlaylistsSubmenu }
                             )
                             if (showGoToChannel) {
                                 ContextMenuRow(
-                                    icon = Icons.Rounded.Person,
+                                    icon = VeloIcons.Person,
                                     label = "Go to channel",
                                     onClick = {
                                         onDismiss()
@@ -995,7 +992,7 @@ fun LayeredVideoContextMenu(
                                 )
                             }
                             ContextMenuRow(
-                                icon = Icons.Rounded.ContentCopy,
+                                icon = VeloIcons.ContentCopy,
                                 label = "Copy link",
                                 onClick = {
                                     onCopyLink()
@@ -1004,7 +1001,7 @@ fun LayeredVideoContextMenu(
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             ContextMenuRow(
-                                icon = Icons.Rounded.NotInterested,
+                                icon = VeloIcons.NotInterested,
                                 label = "Not interested",
                                 contentColor = MaterialTheme.colorScheme.error,
                                 onClick = onNotInterested
@@ -1106,7 +1103,7 @@ fun VeloTubeBottomChrome(
     showMiniPlayer: Boolean,
     activeVideo: Video?,
     activeChannel: Channel?,
-    progress: Float,
+    progressProvider: () -> Float,
     isPlaying: Boolean,
     onSelectTab: (VeloTubeRoute) -> Unit,
     onOpenWatch: () -> Unit,
@@ -1164,19 +1161,19 @@ fun VeloTubeBottomChrome(
                             }
                             IconButton(onClick = onTogglePlayPause) {
                                 Icon(
-                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    imageVector = if (isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
                                     contentDescription = if (isPlaying) "Pause" else "Play"
                                 )
                             }
                             IconButton(onClick = onDismissMiniPlayer) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = VeloIcons.Close,
                                     contentDescription = "Close mini-player"
                                 )
                             }
                         }
                         LinearWavyProgressIndicator(
-                            progress = { progress.coerceIn(0f, 1f) },
+                            progress = { progressProvider().coerceIn(0f, 1f) },
                             amplitude = { 0f },
                             color = extendedColors.brandRed,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -1196,19 +1193,19 @@ fun VeloTubeBottomChrome(
             NavigationBarItem(
                 selected = currentRoute is VeloTubeRoute.Home,
                 onClick = { onSelectTab(VeloTubeRoute.Home) },
-                icon = { Icon(Icons.Rounded.Subscriptions, contentDescription = null) },
+                icon = { Icon(VeloIcons.Subscriptions, contentDescription = null) },
                 label = { Text("Subscriptions") }
             )
             NavigationBarItem(
                 selected = currentRoute is VeloTubeRoute.Library,
                 onClick = { onSelectTab(VeloTubeRoute.Library) },
-                icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = null) },
+                icon = { Icon(VeloIcons.VideoLibrary, contentDescription = null) },
                 label = { Text("Library") }
             )
             NavigationBarItem(
                 selected = currentRoute is VeloTubeRoute.Search,
                 onClick = { onSelectTab(VeloTubeRoute.Search) },
-                icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                icon = { Icon(VeloIcons.Search, contentDescription = null) },
                 label = { Text("Search") }
             )
         }

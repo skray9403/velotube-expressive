@@ -1,0 +1,402 @@
+package com.velotube.data
+
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import android.util.Xml
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.velotube.model.Channel
+import com.velotube.model.SponsorSegment
+import com.velotube.model.Video
+import com.velotube.model.formatCount
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.Duration
+import java.time.Instant
+import kotlin.math.abs
+
+data class VideoEnrichment(
+    val likes: Int? = null,
+    val dislikes: Int? = null,
+    val sponsorSegment: SponsorSegment? = null
+)
+
+object ThumbnailCache {
+    private val cache = LruCache<String, ImageBitmap>(48)
+
+    fun get(url: String): ImageBitmap? = cache.get(url)
+
+    suspend fun load(url: String): ImageBitmap? {
+        cache.get(url)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6_000
+                    readTimeout = 6_000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15)")
+                }
+                try {
+                    if (conn.responseCode != 200) return@runCatching null
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, 640, 360)
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()?.also {
+                        cache.put(url, it)
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+    }
+
+    private fun calculateInSampleSize(w: Int, h: Int, reqW: Int, reqH: Int): Int {
+        var inSample = 1
+        while (w / (inSample * 2) >= reqW && h / (inSample * 2) >= reqH) {
+            inSample *= 2
+        }
+        return inSample
+    }
+}
+
+object YouTubeBackend {
+
+    private val palettePool = listOf(
+        Pair(listOf(Color(0xFF28314E), Color(0xFF141927), Color(0xFF3B2846)), Color(0xFF6378FF)),
+        Pair(listOf(Color(0xFF12364C), Color(0xFF0E1726), Color(0xFF2E1A3B)), Color(0xFF38BDF8)),
+        Pair(listOf(Color(0xFF473118), Color(0xFF1C1714), Color(0xFF2C231D)), Color(0xFFF59E0B)),
+        Pair(listOf(Color(0xFF153E36), Color(0xFF0E1D24), Color(0xFF1E2B44)), Color(0xFF34D399))
+    )
+
+    suspend fun fetchSubscriptionsFeed(channels: List<Channel>): List<Video> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            channels.map { channel ->
+                async {
+                    runCatching { fetchChannelRss(channel) }.getOrDefault(emptyList())
+                }
+            }.awaitAll()
+                .flatten()
+                .distinctBy { it.id }
+                .take(20)
+        }
+    }
+
+    private fun fetchChannelRss(channel: Channel): List<Video> {
+        val url = "https://www.youtube.com/feeds/videos.xml?channel_id=${channel.id}"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 7_000
+            readTimeout = 7_000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15)")
+        }
+        return try {
+            if (conn.responseCode != 200) return emptyList()
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.setInput(conn.inputStream, "UTF-8")
+
+            val results = mutableListOf<Video>()
+            var inEntry = false
+            var videoId = ""
+            var title = ""
+            var published = ""
+            var thumbnail = ""
+            var views = 0
+            var likes = 0
+            var isShort = false
+
+            var eventType = parser.eventType
+            while (eventType != XmlPullParser.END_DOCUMENT && results.size < 5) {
+                when (eventType) {
+                    XmlPullParser.START_TAG -> {
+                        val tag = parser.name
+                        when {
+                            tag == "entry" -> {
+                                inEntry = true
+                                videoId = ""; title = ""; published = ""; thumbnail = ""
+                                views = 0; likes = 0; isShort = false
+                            }
+                            inEntry && tag == "yt:videoId" -> videoId = parser.nextText().trim()
+                            inEntry && tag == "title" -> title = parser.nextText().trim()
+                            inEntry && tag == "published" -> published = parser.nextText().trim()
+                            inEntry && tag == "link" -> {
+                                val href = parser.getAttributeValue(null, "href").orEmpty()
+                                if (href.contains("/shorts/")) isShort = true
+                            }
+                            inEntry && tag == "media:thumbnail" -> {
+                                thumbnail = parser.getAttributeValue(null, "url").orEmpty()
+                            }
+                            inEntry && tag == "media:statistics" -> {
+                                views = parser.getAttributeValue(null, "views")?.toIntOrNull() ?: 0
+                            }
+                            inEntry && tag == "media:starRating" -> {
+                                likes = parser.getAttributeValue(null, "count")?.toIntOrNull() ?: 0
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (parser.name == "entry" && inEntry) {
+                            inEntry = false
+                            if (videoId.isNotEmpty() && title.isNotEmpty() && !isShort) {
+                                val (grad, glow) = palettePool[abs(videoId.hashCode()) % palettePool.size]
+                                val ageInfo = formatRelativeAge(published)
+                                results += Video(
+                                    id = videoId,
+                                    channelId = channel.id,
+                                    title = title,
+                                    durationSec = 14 * 60 + (abs(videoId.hashCode()) % 600),
+                                    initialProgress = 0f,
+                                    viewsLabel = if (views > 0) "${formatCount(views)} views" else "YouTube",
+                                    ageLabel = ageInfo.first,
+                                    isToday = ageInfo.second,
+                                    is4kHdr = true,
+                                    isLongForm = true,
+                                    tag = "HD",
+                                    qualityBadge = "YouTube HD",
+                                    likesCount = likes,
+                                    dislikesCount = (likes / 45).coerceAtLeast(1),
+                                    captionLine = "Live captions available in player",
+                                    artworkGradient = grad,
+                                    ambientGlow = glow,
+                                    thumbnailUrl = thumbnail.ifEmpty { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+                                    isRealYouTube = true
+                                )
+                            }
+                        }
+                    }
+                }
+                eventType = parser.next()
+            }
+            results
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun searchYouTube(query: String): Pair<List<Video>, List<Channel>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList<Video>() to emptyList()
+        runCatching {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().apply {
+                    put("client", JSONObject().apply {
+                        put("clientName", "WEB")
+                        put("clientVersion", "2.20250101.00.00")
+                        put("hl", "en")
+                        put("gl", "US")
+                    })
+                })
+                put("query", trimmed)
+            }.toString()
+
+            val conn = (URL("https://www.youtube.com/youtubei/v1/search").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15)")
+            }
+            try {
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode != 200) return@runCatching emptyList<Video>() to emptyList()
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                parseInnerTubeSearch(JSONObject(body))
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(emptyList<Video>() to emptyList())
+    }
+
+    private fun parseInnerTubeSearch(root: JSONObject): Pair<List<Video>, List<Channel>> {
+        val videos = mutableListOf<Video>()
+        val channels = linkedMapOf<String, Channel>()
+
+        fun walk(node: Any?) {
+            if (videos.size >= 16) return
+            when (node) {
+                is JSONObject -> {
+                    if (node.has("videoRenderer")) {
+                        val vr = node.optJSONObject("videoRenderer")
+                        if (vr != null) {
+                            val vid = vr.optString("videoId")
+                            val title = extractRunsText(vr.optJSONObject("title"))
+                            val chName = extractRunsText(vr.optJSONObject("ownerText"))
+                                .ifBlank { extractRunsText(vr.optJSONObject("longBylineText")) }
+                                .ifBlank { "YouTube" }
+                            val chId = extractChannelId(vr.optJSONObject("ownerText"))
+                                .ifBlank { "yt_${abs(chName.hashCode())}" }
+                            val lengthText = vr.optJSONObject("lengthText")?.optString("simpleText").orEmpty()
+                            val durationSec = parseDurationSeconds(lengthText)
+                            val viewsText = vr.optJSONObject("shortViewCountText")?.optString("simpleText")
+                                ?: vr.optJSONObject("viewCountText")?.optString("simpleText")
+                                ?: "YouTube"
+                            val ageText = vr.optJSONObject("publishedTimeText")?.optString("simpleText").orEmpty()
+                                .ifBlank { "Recent" }
+
+                            if (vid.length == 11 && title.isNotBlank() && durationSec > 0) {
+                                val (grad, glow) = palettePool[abs(vid.hashCode()) % palettePool.size]
+                                if (chId !in channels) {
+                                    channels[chId] = Channel(
+                                        id = chId,
+                                        name = chName,
+                                        handle = "@${chName.lowercase().replace(Regex("[^a-z0-9]"), "")}",
+                                        initials = chName.split(" ").filter { it.isNotBlank() }
+                                            .take(2).joinToString("") { it.first().uppercase() }
+                                            .ifBlank { "YT" },
+                                        subscriberCount = "YouTube Channel",
+                                        accentColor = glow
+                                    )
+                                }
+                                videos += Video(
+                                    id = vid,
+                                    channelId = chId,
+                                    title = title,
+                                    durationSec = durationSec,
+                                    initialProgress = 0f,
+                                    viewsLabel = viewsText,
+                                    ageLabel = ageText,
+                                    isToday = ageText.contains("hour") || ageText.contains("minute"),
+                                    is4kHdr = true,
+                                    isLongForm = durationSec >= 20 * 60,
+                                    tag = if (lengthText.isNotBlank()) lengthText else "HD",
+                                    qualityBadge = "YouTube HD",
+                                    likesCount = 0,
+                                    dislikesCount = 0,
+                                    captionLine = "Live captions available in player",
+                                    artworkGradient = grad,
+                                    ambientGlow = glow,
+                                    thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                                    isRealYouTube = true
+                                )
+                            }
+                        }
+                    } else {
+                        val keys = node.keys()
+                        while (keys.hasNext()) {
+                            walk(node.opt(keys.next()))
+                        }
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        walk(node.opt(i))
+                    }
+                }
+            }
+        }
+
+        walk(root)
+        return videos.distinctBy { it.id } to channels.values.toList()
+    }
+
+    suspend fun fetchEnrichment(
+        videoId: String,
+        durationSec: Int,
+        fetchDislikes: Boolean,
+        fetchSponsor: Boolean
+    ): VideoEnrichment = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val rydDeferred = if (fetchDislikes) {
+                async {
+                    runCatching {
+                        val conn = (URL("https://returnyoutubedislikeapi.com/votes?videoId=$videoId").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 5_000
+                            readTimeout = 5_000
+                        }
+                        try {
+                            if (conn.responseCode != 200) return@runCatching null
+                            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                            Pair(json.optInt("likes", -1), json.optInt("dislikes", -1))
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }.getOrNull()
+                }
+            } else null
+
+            val sbDeferred = if (fetchSponsor && durationSec > 0) {
+                async {
+                    runCatching {
+                        val conn = (URL("https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&category=sponsor").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 5_000
+                            readTimeout = 5_000
+                        }
+                        try {
+                            if (conn.responseCode != 200) return@runCatching null
+                            val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+                            val seg = arr.optJSONObject(0)?.optJSONArray("segment") ?: return@runCatching null
+                            val start = (seg.optDouble(0, 0.0) / durationSec.toDouble()).toFloat().coerceIn(0f, 1f)
+                            val end = (seg.optDouble(1, 0.0) / durationSec.toDouble()).toFloat().coerceIn(start, 1f)
+                            if (end > start) SponsorSegment(start, end) else null
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }.getOrNull()
+                }
+            } else null
+
+            val ryd = rydDeferred?.await()
+            val sb = sbDeferred?.await()
+            VideoEnrichment(
+                likes = ryd?.first?.takeIf { it >= 0 },
+                dislikes = ryd?.second?.takeIf { it >= 0 },
+                sponsorSegment = sb
+            )
+        }
+    }
+
+    private fun extractRunsText(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val simple = obj.optString("simpleText")
+        if (simple.isNotBlank()) return simple
+        val runs = obj.optJSONArray("runs") ?: return ""
+        return buildString {
+            for (i in 0 until runs.length()) {
+                append(runs.optJSONObject(i)?.optString("text").orEmpty())
+            }
+        }
+    }
+
+    private fun extractChannelId(ownerText: JSONObject?): String {
+        val runs = ownerText?.optJSONArray("runs") ?: return ""
+        return runs.optJSONObject(0)
+            ?.optJSONObject("navigationEndpoint")
+            ?.optJSONObject("browseEndpoint")
+            ?.optString("browseId")
+            .orEmpty()
+    }
+
+    private fun parseDurationSeconds(text: String): Int {
+        val parts = text.trim().split(":").mapNotNull { it.toIntOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            else -> 0
+        }
+    }
+
+    private fun formatRelativeAge(iso: String): Pair<String, Boolean> {
+        return runCatching {
+            val instant = Instant.parse(iso)
+            val hours = Duration.between(instant, Instant.now()).toHours().coerceAtLeast(0)
+            when {
+                hours < 1 -> "Just now" to true
+                hours < 24 -> "${hours}h ago" to true
+                hours < 24 * 7 -> "${hours / 24}d ago" to false
+                else -> "${hours / (24 * 7)}w ago" to false
+            }
+        }.getOrDefault("Recent" to false)
+    }
+}

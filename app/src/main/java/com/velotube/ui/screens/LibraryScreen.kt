@@ -1,5 +1,7 @@
 package com.velotube.ui.screens
 
+import com.velotube.ui.components.VeloIcons
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,9 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -116,7 +115,7 @@ fun LibraryScreen(
                             LoadingIndicator(modifier = Modifier.size(16.dp))
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.Sync,
+                                imageVector = VeloIcons.Sync,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -268,7 +267,7 @@ fun LibraryScreen(
                                     enabled = playlist.videoIds.isNotEmpty()
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
+                                        imageVector = VeloIcons.PlayArrow,
                                         contentDescription = "Play ${playlist.name}"
                                     )
                                 }

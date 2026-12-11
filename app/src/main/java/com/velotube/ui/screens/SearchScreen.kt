@@ -1,5 +1,7 @@
 package com.velotube.ui.screens
 
+import com.velotube.ui.components.VeloIcons
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,9 +16,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.remember
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +36,7 @@ import com.velotube.model.SearchScope
 import com.velotube.model.VeloTubeUiState
 import com.velotube.ui.components.VideoThumbnailArtwork
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SearchScreen(
     state: VeloTubeUiState,
@@ -41,7 +46,7 @@ fun SearchScreen(
     onOpenVideoMenu: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val results = state.searchResults()
+    val results = remember(state.visibleVideos, state.remoteSearchResults, state.searchQuery, state.searchScope) { state.searchResults() }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -66,6 +71,30 @@ fun SearchScreen(
         }
 
         item(key = "section_label") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                if (state.isSearchingRemote) {
+                    LoadingIndicator(modifier = Modifier.size(16.dp))
+                }
+                Text(
+                    text = when {
+                        state.isSearchingRemote -> "Searching YouTube..."
+                        state.searchQuery.isBlank() -> when (state.searchScope) {
+                            SearchScope.LIBRARY -> "From your library"
+                            SearchScope.YOUTUBE -> "Recommended"
+                            SearchScope.ALL -> "Recent in your library"
+                        }
+                        else -> "Results (${results.size})"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (false) item(key = "unused_section_label") {
             Text(
                 text = if (state.searchQuery.isBlank()) {
                     when (state.searchScope) {
@@ -100,7 +129,7 @@ fun SearchScreen(
                 }
             }
         } else {
-            items(results, key = { "search_${it.id}" }) { video ->
+            items(results, key = { "search_${it.id}" }, contentType = { "search_row" }) { video ->
                 val channel = state.channelFor(video.channelId)
                 Surface(
                     shape = MaterialTheme.shapes.medium,
@@ -141,7 +170,7 @@ fun SearchScreen(
                         }
                         IconButton(onClick = { onOpenVideoMenu(video.id) }) {
                             Icon(
-                                imageVector = Icons.Rounded.MoreVert,
+                                imageVector = VeloIcons.MoreVert,
                                 contentDescription = "More options for ${video.title}",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )

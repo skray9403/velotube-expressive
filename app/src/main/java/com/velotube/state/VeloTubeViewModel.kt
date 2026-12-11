@@ -2,7 +2,9 @@ package com.velotube.state
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.velotube.data.YouTubeBackend
 import com.velotube.model.FeedFilter
+import com.velotube.model.SampleData
 import com.velotube.model.SearchScope
 import com.velotube.model.VeloTubeRoute
 import com.velotube.model.VeloTubeSettings
@@ -24,11 +26,22 @@ class VeloTubeViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(VeloTubeUiState())
     val uiState: StateFlow<VeloTubeUiState> = _uiState.asStateFlow()
 
+    // Isolated high-frequency playback progress state: prevents whole-tree recompositions during playback
+    private val _playbackProgress = MutableStateFlow(
+        SampleData.videos.associate { it.id to it.initialProgress }
+    )
+    val playbackProgress: StateFlow<Map<String, Float>> = _playbackProgress.asStateFlow()
+
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
     private var playbackJob: Job? = null
     private var syncJob: Job? = null
+    private var searchJob: Job? = null
+
+    init {
+        refreshYouTubeFeed(silent = true)
+    }
 
     fun selectTopLevelTab(route: VeloTubeRoute) {
         _uiState.update { state ->
@@ -50,7 +63,6 @@ class VeloTubeViewModel : ViewModel() {
         _uiState.update { state ->
             val target = VeloTubeRoute.ChannelDetail(channelId)
             if (state.currentRoute == target) return@update state
-            // If coming from Watch directly over this Channel, pop back instead of stacking
             if (state.currentRoute is VeloTubeRoute.Watch && state.previousRoute == target) {
                 return@update state.copy(
                     backStack = state.backStack.dropLast(1),
@@ -95,6 +107,10 @@ class VeloTubeViewModel : ViewModel() {
     }
 
     fun openVideo(videoId: String) {
+        val stateNow = _uiState.value
+        val targetVideo = stateNow.videos.firstOrNull { it.id == videoId }
+            ?: stateNow.remoteSearchResults.firstOrNull { it.id == videoId }
+
         _uiState.update { state ->
             val currentRoute = state.currentRoute
             val nextStack = if (currentRoute is VeloTubeRoute.Watch) {
@@ -102,7 +118,13 @@ class VeloTubeViewModel : ViewModel() {
             } else {
                 state.backStack + VeloTubeRoute.Watch(videoId)
             }
+            val mergedVideos = if (targetVideo != null && state.videos.none { it.id == videoId }) {
+                listOf(targetVideo) + state.videos
+            } else {
+                state.videos
+            }
             state.copy(
+                videos = mergedVideos,
                 backStack = nextStack,
                 activeVideoId = videoId,
                 isPlaying = true,
@@ -110,7 +132,40 @@ class VeloTubeViewModel : ViewModel() {
                 isFullscreen = false
             )
         }
-        ensurePlaybackLoop()
+
+        if (targetVideo != null && targetVideo.isRealYouTube) {
+            playbackJob?.cancel() // Real WebView player handles playback natively
+            enrichVideoMetadata(targetVideo.id, targetVideo.durationSec)
+        } else {
+            ensurePlaybackLoop()
+        }
+    }
+
+    private fun enrichVideoMetadata(videoId: String, durationSec: Int) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            val info = YouTubeBackend.fetchEnrichment(
+                videoId = videoId,
+                durationSec = durationSec,
+                fetchDislikes = settings.returnYouTubeDislike,
+                fetchSponsor = settings.sponsorBlockAutoSkip
+            )
+            if (info.likes != null || info.dislikes != null || info.sponsorSegment != null) {
+                _uiState.update { state ->
+                    state.copy(
+                        videos = state.videos.map { v ->
+                            if (v.id == videoId) {
+                                v.copy(
+                                    likesCount = info.likes ?: v.likesCount,
+                                    dislikesCount = info.dislikes ?: v.dislikesCount,
+                                    sponsorSegment = info.sponsorSegment ?: v.sponsorSegment
+                                )
+                            } else v
+                        }
+                    )
+                }
+            }
+        }
     }
 
     fun togglePlayPause() {
@@ -118,7 +173,8 @@ class VeloTubeViewModel : ViewModel() {
             if (state.activeVideoId == null) state
             else state.copy(isPlaying = !state.isPlaying)
         }
-        if (_uiState.value.isPlaying) {
+        val active = _uiState.value.activeVideo
+        if (_uiState.value.isPlaying && active != null && !active.isRealYouTube) {
             ensurePlaybackLoop()
         } else {
             playbackJob?.cancel()
@@ -127,7 +183,7 @@ class VeloTubeViewModel : ViewModel() {
 
     fun seekBySeconds(deltaSeconds: Int) {
         val video = _uiState.value.activeVideo ?: return
-        val currentProgress = _uiState.value.progressFor(video.id)
+        val currentProgress = _playbackProgress.value[video.id] ?: 0f
         val deltaFraction = deltaSeconds.toFloat() / video.durationSec.toFloat()
         seekToFraction((currentProgress + deltaFraction).coerceIn(0f, 1f))
     }
@@ -135,11 +191,7 @@ class VeloTubeViewModel : ViewModel() {
     fun seekToFraction(fraction: Float) {
         val videoId = _uiState.value.activeVideoId ?: return
         val clamped = fraction.coerceIn(0f, 1f)
-        _uiState.update { state ->
-            state.copy(
-                progressByVideoId = state.progressByVideoId + (videoId to clamped)
-            )
-        }
+        _playbackProgress.update { it + (videoId to clamped) }
     }
 
     fun dismissMiniPlayer() {
@@ -163,6 +215,26 @@ class VeloTubeViewModel : ViewModel() {
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _uiState.update { it.copy(remoteSearchResults = emptyList(), isSearchingRemote = false) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(350L)
+            _uiState.update { it.copy(isSearchingRemote = true) }
+            val (videos, newChannels) = YouTubeBackend.searchYouTube(trimmed)
+            _uiState.update { state ->
+                val existingIds = state.channels.map { it.id }.toSet()
+                val mergedChannels = state.channels + newChannels.filterNot { it.id in existingIds }
+                state.copy(
+                    channels = mergedChannels,
+                    remoteSearchResults = videos,
+                    isSearchingRemote = false
+                )
+            }
+        }
     }
 
     fun setSearchScope(scope: SearchScope) {
@@ -170,13 +242,26 @@ class VeloTubeViewModel : ViewModel() {
     }
 
     fun triggerSync() {
+        refreshYouTubeFeed(silent = false)
+    }
+
+    private fun refreshYouTubeFeed(silent: Boolean) {
         if (_uiState.value.isSyncing) return
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true, lastSyncedLabel = "Syncing") }
-            delay(1_150L)
-            _uiState.update { it.copy(isSyncing = false, lastSyncedLabel = "Synced") }
-            emitMessage("Subscriptions and Watch later synced")
+            val liveVideos = YouTubeBackend.fetchSubscriptionsFeed(_uiState.value.channels.take(4))
+            _uiState.update { state ->
+                val merged = if (liveVideos.isNotEmpty()) liveVideos else state.videos
+                state.copy(
+                    videos = merged,
+                    isSyncing = false,
+                    lastSyncedLabel = if (liveVideos.isNotEmpty()) "Live" else "Synced"
+                )
+            }
+            if (!silent) {
+                emitMessage(if (liveVideos.isNotEmpty()) "Synced ${liveVideos.size} YouTube uploads" else "Using cached library")
+            }
         }
     }
 
@@ -193,11 +278,7 @@ class VeloTubeViewModel : ViewModel() {
 
     fun toggleDislike(videoId: String) {
         _uiState.update { state ->
-            val nextDisliked = if (videoId in state.dislikedIds) {
-                state.dislikedIds - videoId
-            } else {
-                state.dislikedIds + videoId
-            }
+            val nextDisliked = if (videoId in state.dislikedIds) state.dislikedIds - videoId else state.dislikedIds + videoId
             state.copy(
                 dislikedIds = nextDisliked,
                 likedIds = if (videoId in nextDisliked) state.likedIds - videoId else state.likedIds
@@ -208,7 +289,10 @@ class VeloTubeViewModel : ViewModel() {
     fun toggleLike(videoId: String) {
         _uiState.update { state ->
             val updated = if (videoId in state.likedIds) state.likedIds - videoId else state.likedIds + videoId
-            state.copy(likedIds = updated, dislikedIds = if (videoId in updated) state.dislikedIds - videoId else state.dislikedIds)
+            state.copy(
+                likedIds = updated,
+                dislikedIds = if (videoId in updated) state.dislikedIds - videoId else state.dislikedIds
+            )
         }
     }
 
@@ -235,9 +319,8 @@ class VeloTubeViewModel : ViewModel() {
                     playlistName = playlist.name
                     val exists = videoId in playlist.videoIds
                     added = !exists
-                    playlist.copy(
-                        videoIds = if (exists) playlist.videoIds - videoId else playlist.videoIds + videoId
-                    )
+                    val nextIds = if (exists) playlist.videoIds - videoId else playlist.videoIds + videoId
+                    playlist.copy(videoIds = nextIds)
                 }
             }
             state.copy(playlists = updatedPlaylists)
@@ -304,9 +387,9 @@ class VeloTubeViewModel : ViewModel() {
                 delay(1_000L)
                 val state = _uiState.value
                 val video = state.activeVideo ?: break
-                if (!state.isPlaying) break
+                if (!state.isPlaying || video.isRealYouTube) break
 
-                val current = state.progressFor(video.id)
+                val current = _playbackProgress.value[video.id] ?: 0f
                 val step = 1f / video.durationSec.toFloat()
                 var next = current + step
 
@@ -321,17 +404,11 @@ class VeloTubeViewModel : ViewModel() {
                 }
 
                 if (next >= 1f) {
-                    _uiState.update {
-                        it.copy(
-                            progressByVideoId = it.progressByVideoId + (video.id to 1f),
-                            isPlaying = false
-                        )
-                    }
+                    _playbackProgress.update { it + (video.id to 1f) }
+                    _uiState.update { it.copy(isPlaying = false) }
                     break
                 } else {
-                    _uiState.update {
-                        it.copy(progressByVideoId = it.progressByVideoId + (video.id to next))
-                    }
+                    _playbackProgress.update { it + (video.id to next) }
                 }
             }
         }

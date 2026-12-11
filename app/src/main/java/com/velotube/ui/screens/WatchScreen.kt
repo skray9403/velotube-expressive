@@ -31,23 +31,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.ClosedCaptionOff
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -84,6 +67,16 @@ import com.velotube.model.VeloTubeUiState
 import com.velotube.model.Video
 import com.velotube.model.formatCount
 import com.velotube.model.formatTime
+import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.velotube.ui.components.VeloIcons
+import kotlinx.coroutines.flow.StateFlow
 import com.velotube.ui.components.ChannelAvatar
 import com.velotube.ui.components.ExpressiveTogglePill
 import com.velotube.ui.components.VideoThumbnailArtwork
@@ -94,6 +87,7 @@ import com.velotube.ui.theme.LocalVeloTubeColors
 fun WatchScreen(
     videoId: String,
     state: VeloTubeUiState,
+    progressFlow: StateFlow<Map<String, Float>>,
     bottomPadding: PaddingValues,
     onMinimize: () -> Unit,
     onToggleCaptions: () -> Unit,
@@ -115,7 +109,8 @@ fun WatchScreen(
 ) {
     val video = state.videos.firstOrNull { it.id == videoId } ?: return
     val channel = state.channelFor(video.channelId)
-    val progress = state.progressFor(video.id)
+    val progressMap by progressFlow.collectAsStateWithLifecycle()
+    val progress = progressMap[video.id] ?: video.initialProgress
     val isLiked = video.id in state.likedIds
     val isDisliked = video.id in state.dislikedIds
     val isInWatchLater = video.id in state.watchLaterIds
@@ -248,7 +243,7 @@ fun WatchScreen(
                                 checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ThumbUp,
+                                    imageVector = VeloIcons.ThumbUp,
                                     contentDescription = "Like",
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -269,7 +264,7 @@ fun WatchScreen(
                                     checkedContentColor = MaterialTheme.colorScheme.onErrorContainer
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ThumbDown,
+                                        imageVector = VeloIcons.ThumbDown,
                                         contentDescription = "Dislike",
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -289,7 +284,7 @@ fun WatchScreen(
                                 checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
                             ) {
                                 Icon(
-                                    imageVector = if (isInWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                    imageVector = if (isInWatchLater) VeloIcons.Bookmark else VeloIcons.BookmarkBorder,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -307,7 +302,7 @@ fun WatchScreen(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                    imageVector = VeloIcons.PlaylistAdd,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -322,7 +317,7 @@ fun WatchScreen(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Share,
+                                    imageVector = VeloIcons.Share,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -542,6 +537,70 @@ private fun PlayerSurface(
         color = Color.Black,
         modifier = modifier
     ) {
+        if (video.isRealYouTube) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                YouTubeEmbedPlayer(
+                    videoId = video.id,
+                    captionsEnabled = captionsEnabled,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // Compact top overlay for Minimize, Captions, Cast, Fullscreen
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)
+                            )
+                        )
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    IconButton(onClick = onMinimize) {
+                        Icon(
+                            imageVector = VeloIcons.KeyboardArrowDown,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Minimize player",
+                            tint = Color.White
+                        )
+                    }
+                    Surface(
+                        color = extendedColors.onDarkScrim,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = video.qualityBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onToggleCaptions) {
+                        Icon(
+                            imageVector = if (captionsEnabled) VeloIcons.ClosedCaption else VeloIcons.ClosedCaptionOff,
+                            contentDescription = if (captionsEnabled) "Turn off captions" else "Turn on captions",
+                            tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else Color.White
+                        )
+                    }
+                    IconButton(onClick = onCastClick) {
+                        Icon(
+                            imageVector = VeloIcons.Cast,
+                            contentDescription = "Cast video",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = onToggleFullscreen) {
+                        Icon(
+                            imageVector = if (isFullscreen) VeloIcons.FullscreenExit else VeloIcons.Fullscreen,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+            return@Surface
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
             Box(
@@ -568,7 +627,7 @@ private fun PlayerSurface(
             ) {
                 IconButton(onClick = onMinimize) {
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = VeloIcons.KeyboardArrowDown,
                         contentDescription = if (isFullscreen) "Exit fullscreen" else "Minimize player",
                         tint = Color.White
                     )
@@ -587,21 +646,21 @@ private fun PlayerSurface(
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onToggleCaptions) {
                     Icon(
-                        imageVector = if (captionsEnabled) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionOff,
+                        imageVector = if (captionsEnabled) VeloIcons.ClosedCaption else VeloIcons.ClosedCaptionOff,
                         contentDescription = if (captionsEnabled) "Turn off captions" else "Turn on captions",
                         tint = if (captionsEnabled) MaterialTheme.colorScheme.primary else Color.White
                     )
                 }
                 IconButton(onClick = onCastClick) {
                     Icon(
-                        imageVector = Icons.Rounded.Cast,
+                        imageVector = VeloIcons.Cast,
                         contentDescription = "Cast video",
                         tint = Color.White
                     )
                 }
                 IconButton(onClick = onToggleFullscreen) {
                     Icon(
-                        imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        imageVector = if (isFullscreen) VeloIcons.FullscreenExit else VeloIcons.Fullscreen,
                         contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
                         tint = Color.White
                     )
@@ -618,7 +677,7 @@ private fun PlayerSurface(
                     modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Replay10,
+                        imageVector = VeloIcons.Replay10,
                         contentDescription = "Rewind 10 seconds"
                     )
                 }
@@ -632,7 +691,7 @@ private fun PlayerSurface(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            imageVector = if (isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
                             modifier = Modifier.size(30.dp)
                         )
@@ -644,7 +703,7 @@ private fun PlayerSurface(
                     modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Forward10,
+                        imageVector = VeloIcons.Forward10,
                         contentDescription = "Forward 10 seconds"
                     )
                 }
@@ -750,4 +809,42 @@ private fun PlayerSurface(
             }
         }
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun YouTubeEmbedPlayer(
+    videoId: String,
+    captionsEnabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val embedUrl = remember(videoId, captionsEnabled) {
+        val cc = if (captionsEnabled) 1 else 0
+        "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&cc_load_policy=$cc"
+    }
+    AndroidView(
+        factory = { context ->
+            WebView(context).apply {
+                setBackgroundColor(AndroidColor.BLACK)
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                webChromeClient = WebChromeClient()
+                webViewClient = WebViewClient()
+                loadUrl(embedUrl)
+            }
+        },
+        update = { webView ->
+            if (webView.url != embedUrl) {
+                webView.loadUrl(embedUrl)
+            }
+        },
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.loadUrl("about:blank")
+            webView.destroy()
+        },
+        modifier = modifier
+    )
 }

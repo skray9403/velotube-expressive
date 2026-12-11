@@ -17,13 +17,13 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -78,9 +78,18 @@ fun VeloTubeApp(
         }
     }
 
-    val progress = backProgress.value.coerceIn(0f, 1f)
     val previousRoute = state.previousRoute
-    val showUnderlay = progress > 0.001f && previousRoute != null && !state.isFullscreen && state.contextMenuVideoId == null
+    // Only triggers composition on the single false <-> true transition, not every swipe frame
+    val showUnderlay by remember(previousRoute, state.isFullscreen, state.contextMenuVideoId) {
+        derivedStateOf {
+            backProgress.value > 0.001f &&
+                previousRoute != null &&
+                !state.isFullscreen &&
+                state.contextMenuVideoId == null
+        }
+    }
+    val maxShiftPx = remember(density) { with(density) { 42.dp.toPx() } }
+    val swipeCornerShape = remember { RoundedCornerShape(28.dp) }
 
     Box(
         modifier = Modifier
@@ -88,15 +97,15 @@ fun VeloTubeApp(
             .background(MaterialTheme.colorScheme.background)
     ) {
         if (showUnderlay && previousRoute != null) {
-            val underlayScale = 0.94f + (0.06f * progress)
-            val underlayAlpha = 0.72f + (0.28f * progress)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = underlayScale
-                        scaleY = underlayScale
-                        alpha = underlayAlpha
+                        val p = backProgress.value.coerceIn(0f, 1f)
+                        val s = 0.94f + (0.06f * p)
+                        scaleX = s
+                        scaleY = s
+                        alpha = 0.72f + (0.28f * p)
                     }
             ) {
                 RouteScaffold(
@@ -111,21 +120,22 @@ fun VeloTubeApp(
             }
         }
 
-        val foregroundScale = 1f - (0.11f * progress)
-        val foregroundCorner = (28f * progress).dp
-        val maxShiftPx = with(density) { 42.dp.toPx() }
-        val shiftSign = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-        val foregroundTranslationX = shiftSign * maxShiftPx * progress
-
+        // Draw-phase predictive back: zero composition during 120 Hz back gesture
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = foregroundScale
-                    scaleY = foregroundScale
-                    translationX = foregroundTranslationX
+                    val p = backProgress.value.coerceIn(0f, 1f)
+                    val s = 1f - (0.11f * p)
+                    val shiftSign = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                    scaleX = s
+                    scaleY = s
+                    translationX = shiftSign * maxShiftPx * p
+                    if (p > 0.001f) {
+                        shape = swipeCornerShape
+                        clip = true
+                    }
                 }
-                .clip(RoundedCornerShape(foregroundCorner))
         ) {
             RouteScaffold(
                 route = state.currentRoute,
@@ -148,6 +158,7 @@ fun VeloTubeApp(
 
         val menuVideo = state.contextMenuVideoId?.let { id ->
             state.videos.firstOrNull { it.id == id }
+                ?: state.remoteSearchResults.firstOrNull { it.id == id }
         }
         LayeredVideoContextMenu(
             video = menuVideo,
@@ -214,12 +225,13 @@ private fun RouteScaffold(
         bottomBar = {
             if (showBottomBar && !state.isFullscreen) {
                 val activeVideo = state.activeVideo
+                val progressMap by viewModel.playbackProgress.collectAsStateWithLifecycle()
                 VeloTubeBottomChrome(
                     currentRoute = route,
                     showMiniPlayer = state.showMiniPlayer,
                     activeVideo = activeVideo,
                     activeChannel = activeVideo?.let { state.channelFor(it.channelId) },
-                    progress = activeVideo?.let { state.progressFor(it.id) } ?: 0f,
+                    progressProvider = { activeVideo?.let { progressMap[it.id] } ?: 0f },
                     isPlaying = state.isPlaying,
                     onSelectTab = viewModel::selectTopLevelTab,
                     onOpenWatch = {
@@ -271,6 +283,7 @@ private fun RouteScaffold(
                 WatchScreen(
                     videoId = route.videoId,
                     state = state,
+                    progressFlow = viewModel.playbackProgress,
                     bottomPadding = innerPadding,
                     onMinimize = { viewModel.navigateBack() },
                     onToggleCaptions = viewModel::toggleCaptions,

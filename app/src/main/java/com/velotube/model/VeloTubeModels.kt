@@ -47,7 +47,9 @@ data class Video(
     val captionLine: String,
     val artworkGradient: List<Color>,
     val ambientGlow: Color,
-    val sponsorSegment: SponsorSegment? = null
+    val sponsorSegment: SponsorSegment? = null,
+    val thumbnailUrl: String? = null,
+    val isRealYouTube: Boolean = false
 ) {
     val durationFormatted: String
         get() = formatTime(durationSec)
@@ -114,6 +116,8 @@ data class VeloTubeUiState(
     val activeFilter: FeedFilter = FeedFilter.ALL,
     val searchQuery: String = "",
     val searchScope: SearchScope = SearchScope.ALL,
+    val remoteSearchResults: List<Video> = emptyList(),
+    val isSearchingRemote: Boolean = false,
     val activeVideoId: String? = null,
     val isPlaying: Boolean = false,
     val captionsEnabled: Boolean = false,
@@ -175,20 +179,29 @@ data class VeloTubeUiState(
     }
 
     fun searchResults(): List<Video> {
-        val base = when (searchScope) {
-            SearchScope.ALL, SearchScope.YOUTUBE -> visibleVideos
-            SearchScope.LIBRARY -> {
-                val libIds = libraryVideoIds()
-                visibleVideos.filter { it.id in libIds }
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            return when (searchScope) {
+                SearchScope.LIBRARY -> {
+                    val libIds = libraryVideoIds()
+                    visibleVideos.filter { it.id in libIds }
+                }
+                SearchScope.ALL, SearchScope.YOUTUBE -> visibleVideos
             }
         }
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) return base
-        return base.filter { video ->
+        val localMatches = visibleVideos.filter { video ->
             val channel = channelFor(video.channelId)
             video.title.lowercase().contains(q) ||
                 channel.name.lowercase().contains(q) ||
                 video.tag.lowercase().contains(q)
+        }
+        return when (searchScope) {
+            SearchScope.LIBRARY -> {
+                val libIds = libraryVideoIds()
+                localMatches.filter { it.id in libIds }
+            }
+            SearchScope.YOUTUBE -> remoteSearchResults.ifEmpty { localMatches }
+            SearchScope.ALL -> (remoteSearchResults + localMatches).distinctBy { it.id }
         }
     }
 }
@@ -209,35 +222,35 @@ fun formatCount(value: Int): String = when {
 object SampleData {
     val channels = listOf(
         Channel(
-            id = "c1",
-            name = "Atelier Hardware",
-            handle = "@atelierhw",
-            initials = "AH",
-            subscriberCount = "1.42M subscribers",
+            id = "UCBJycsmduvYEL83R_U4JriQ",
+            name = "Marques Brownlee",
+            handle = "@mkbhd",
+            initials = "MB",
+            subscriberCount = "19.8M subscribers",
             accentColor = Color(0xFF7C8CFF)
         ),
         Channel(
-            id = "c2",
-            name = "Kuro Film Lab",
-            handle = "@kurofilmlab",
-            initials = "KF",
-            subscriberCount = "684K subscribers",
+            id = "UCVYamHliCI9rw1tHR1xbkfw",
+            name = "Dave2D",
+            handle = "@Dave2D",
+            initials = "D2",
+            subscriberCount = "3.7M subscribers",
             accentColor = Color(0xFF38BDF8)
         ),
         Channel(
-            id = "c3",
-            name = "Acoustic Bench",
-            handle = "@acousticbench",
-            initials = "AB",
-            subscriberCount = "412K subscribers",
+            id = "UCsXVk37bltHxD1rDPwtNM8Q",
+            name = "Kurzgesagt",
+            handle = "@kurzgesagt",
+            initials = "KG",
+            subscriberCount = "23.5M subscribers",
             accentColor = Color(0xFFF59E0B)
         ),
         Channel(
-            id = "c4",
-            name = "Frame & Horizon",
-            handle = "@framehorizon",
-            initials = "FH",
-            subscriberCount = "920K subscribers",
+            id = "UCHnyfMqiRRG1u-2MsSQLbXA",
+            name = "Veritasium",
+            handle = "@veritasium",
+            initials = "VT",
+            subscriberCount = "17.1M subscribers",
             accentColor = Color(0xFF34D399)
         )
     )
@@ -245,7 +258,7 @@ object SampleData {
     val videos = listOf(
         Video(
             id = "v1",
-            channelId = "c1",
+            channelId = "UCBJycsmduvYEL83R_U4JriQ",
             title = "Inside Modern Tactile Hardware: Why Matte Surfaces Win",
             durationSec = 24 * 60 + 20,
             initialProgress = 0.42f,
@@ -265,7 +278,7 @@ object SampleData {
         ),
         Video(
             id = "v2",
-            channelId = "c2",
+            channelId = "UCVYamHliCI9rw1tHR1xbkfw",
             title = "Tokyo After Rain: 35mm Anamorphic Night Architecture",
             durationSec = 18 * 60 + 45,
             initialProgress = 0.68f,
@@ -285,7 +298,7 @@ object SampleData {
         ),
         Video(
             id = "v3",
-            channelId = "c3",
+            channelId = "UCsXVk37bltHxD1rDPwtNM8Q",
             title = "Machined Titanium IEMs: Acoustic Decay & Frequency Curves",
             durationSec = 15 * 60 + 40,
             initialProgress = 0.18f,
@@ -305,7 +318,7 @@ object SampleData {
         ),
         Video(
             id = "v4",
-            channelId = "c4",
+            channelId = "UCHnyfMqiRRG1u-2MsSQLbXA",
             title = "Dolomites at First Light — 120fps Alpine Aerial Essay",
             durationSec = 30 * 60 + 10,
             initialProgress = 0.0f,
