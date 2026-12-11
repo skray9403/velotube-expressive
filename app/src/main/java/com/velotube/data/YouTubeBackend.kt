@@ -72,6 +72,16 @@ object ThumbnailCache {
     }
 }
 
+
+data class ResolvedStream(
+    val videoId: String,
+    val videoUrl: String,
+    val audioUrl: String?,
+    val qualityLabel: String,
+    val durationSec: Int,
+    val userAgent: String
+)
+
 object YouTubeBackend {
 
     private val palettePool = listOf(
@@ -501,6 +511,124 @@ object YouTubeBackend {
             return null
         }
         return walk(root, false)
+    }
+
+
+    private const val IOS_USER_AGENT =
+        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+    suspend fun resolveStream(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().apply {
+                    put("client", JSONObject().apply {
+                        put("clientName", "IOS")
+                        put("clientVersion", "20.10.4")
+                        put("deviceMake", "Apple")
+                        put("deviceModel", "iPhone16,2")
+                        put("osName", "iPhone")
+                        put("osVersion", "18.3.2.22D82")
+                        put("hl", "en")
+                        put("gl", "US")
+                        put("userAgent", IOS_USER_AGENT)
+                    })
+                })
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }
+            val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 9000
+                readTimeout = 10000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", IOS_USER_AGENT)
+            }
+            val body = try {
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode !in 200..299) return@withContext null
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
+
+            val root = JSONObject(body)
+            val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+            if (status != "OK") return@withContext null
+
+            val durationSec = root.optJSONObject("videoDetails")
+                ?.optString("lengthSeconds")
+                ?.toIntOrNull()
+                ?: 0
+
+            val sd = root.optJSONObject("streamingData") ?: return@withContext null
+            val adaptive = sd.optJSONArray("adaptiveFormats")
+            val muxed = sd.optJSONArray("formats")
+
+            var bestVideoUrl: String? = null
+            var bestVideoScore = -1
+            var bestQuality = "HD"
+
+            var bestAudioUrl: String? = null
+            var bestAudioBitrate = -1
+
+            if (adaptive != null) {
+                for (i in 0 until adaptive.length()) {
+                    val f = adaptive.optJSONObject(i) ?: continue
+                    val streamUrl = f.optString("url").orEmpty()
+                    if (streamUrl.isBlank()) continue
+                    val mime = f.optString("mimeType").orEmpty()
+                    val height = f.optInt("height", 0)
+                    val bitrate = f.optInt("bitrate", 0)
+                    val qLabel = f.optString("qualityLabel").orEmpty()
+
+                    if (mime.startsWith("video/mp4") && height > 0) {
+                        // Prefer H.264 (avc1) up to 1080p for instant hardware decode on all Android devices
+                        val isAvc = mime.contains("avc1")
+                        val cappedHeight = if (height <= 1080) height else 0
+                        val score = (if (isAvc) 10_000 else 0) + cappedHeight
+                        if (score > bestVideoScore) {
+                            bestVideoScore = score
+                            bestVideoUrl = streamUrl
+                            bestQuality = qLabel.ifBlank { "${height}p" }
+                        }
+                    } else if (mime.startsWith("audio/mp4")) {
+                        if (bitrate > bestAudioBitrate) {
+                            bestAudioBitrate = bitrate
+                            bestAudioUrl = streamUrl
+                        }
+                    }
+                }
+            }
+
+            // Fallback to muxed progressive MP4 if adaptive missing
+            if (bestVideoUrl == null && muxed != null) {
+                for (i in 0 until muxed.length()) {
+                    val f = muxed.optJSONObject(i) ?: continue
+                    val streamUrl = f.optString("url").orEmpty()
+                    if (streamUrl.isNotBlank()) {
+                        bestVideoUrl = streamUrl
+                        bestAudioUrl = null
+                        bestQuality = f.optString("qualityLabel").ifBlank { "HD" }
+                        break
+                    }
+                }
+            }
+
+            val finalVideo = bestVideoUrl ?: return@withContext null
+            ResolvedStream(
+                videoId = videoId,
+                videoUrl = finalVideo,
+                audioUrl = bestAudioUrl,
+                qualityLabel = bestQuality,
+                durationSec = durationSec,
+                userAgent = IOS_USER_AGENT
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
 }

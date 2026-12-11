@@ -10,7 +10,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,12 +27,13 @@ import com.velotube.ui.components.ContinueWatchingCard
 import com.velotube.ui.components.SubscriptionVideoCard
 import com.velotube.ui.components.WatchLaterCard
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
     state: VeloTubeUiState,
     bottomPadding: PaddingValues,
     onSelectFilter: (FeedFilter) -> Unit,
+    onRefresh: () -> Unit,
     onOpenVideo: (String) -> Unit,
     onOpenChannel: (String) -> Unit,
     onOpenVideoMenu: (String) -> Unit,
@@ -40,11 +43,16 @@ fun HomeScreen(
     val watchLater = remember(state.visibleVideos, state.watchLaterIds) { state.watchLaterVideos() }
     val subscriptions = remember(state.visibleVideos, state.activeFilter) { state.filteredSubscriptions() }
 
+    PullToRefreshBox(
+        isRefreshing = state.isSyncing,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize()
+    ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             top = 8.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 24.dp
+            bottom = bottomPadding.calculateBottomPadding() + 148.dp
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
@@ -99,11 +107,7 @@ fun HomeScreen(
 
         item(key = "subscriptions_header") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Subscriptions",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.animateItem().padding(horizontal = 16.dp)
-                )
+
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -167,5 +171,6 @@ fun HomeScreen(
                 )
             }
         }
+    }
     }
 }

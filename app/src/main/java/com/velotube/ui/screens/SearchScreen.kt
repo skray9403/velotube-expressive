@@ -85,7 +85,7 @@ fun SearchScreen(
                         state.searchQuery.isBlank() -> when (state.searchScope) {
                             SearchScope.LIBRARY -> "From your library"
                             SearchScope.YOUTUBE -> "Recommended"
-                            SearchScope.ALL -> "Recent in your library"
+                            SearchScope.ALL -> "From your subscriptions"
                         }
                         else -> "Results (${results.size})"
                     },
@@ -100,7 +100,7 @@ fun SearchScreen(
                     when (state.searchScope) {
                         SearchScope.LIBRARY -> "From your library"
                         SearchScope.YOUTUBE -> "Recommended"
-                        SearchScope.ALL -> "Recent in your library"
+                        SearchScope.ALL -> "From your subscriptions"
                     }
                 } else {
                     "Results (${results.size})"

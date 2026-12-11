@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -74,62 +75,19 @@ fun LibraryScreen(
 
     var selectedBucket by rememberSaveable { mutableStateOf<LibraryBucket?>(null) }
 
+    PullToRefreshBox(
+        isRefreshing = state.isSyncing,
+        onRefresh = onSyncNow,
+        modifier = modifier.fillMaxSize()
+    ) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             top = 8.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 24.dp
+            bottom = bottomPadding.calculateBottomPadding() + 148.dp
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        item(key = "sync_card") {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = if (state.isSyncing) "Syncing" else "Up to date",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "Last synced just now",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onSyncNow,
-                        enabled = !state.isSyncing
-                    ) {
-                        if (state.isSyncing) {
-                            LoadingIndicator(modifier = Modifier.size(16.dp))
-                        } else {
-                            Icon(
-                                imageVector = VeloIcons.Sync,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sync")
-                    }
-                }
-            }
-        }
-
         item(key = "stats_grid") {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -138,13 +96,13 @@ fun LibraryScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LibraryStatCard(
                         label = "Watch later",
-                        value = watchLaterVideos.size.toString(),
+                        value = if (watchLaterVideos.isEmpty()) "—" else watchLaterVideos.size.toString(),
                         onClick = { selectedBucket = LibraryBucket.WATCH_LATER },
                         modifier = Modifier.weight(1f)
                     )
                     LibraryStatCard(
                         label = "Liked videos",
-                        value = likedVideos.size.toString(),
+                        value = if (likedVideos.isEmpty()) "—" else likedVideos.size.toString(),
                         onClick = { selectedBucket = LibraryBucket.LIKED },
                         modifier = Modifier.weight(1f)
                     )
@@ -152,7 +110,7 @@ fun LibraryScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LibraryStatCard(
                         label = "Watch history",
-                        value = recentHistory.size.toString(),
+                        value = if (recentHistory.isEmpty()) "—" else recentHistory.size.toString(),
                         onClick = { selectedBucket = LibraryBucket.HISTORY },
                         modifier = Modifier.weight(1f)
                     )

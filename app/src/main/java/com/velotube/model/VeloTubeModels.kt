@@ -2,6 +2,7 @@ package com.velotube.model
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import com.velotube.data.ResolvedStream
 
 @Immutable
 data class Channel(
@@ -119,6 +120,10 @@ data class VeloTubeUiState(
     val remoteSearchResults: List<Video> = emptyList(),
     val isSearchingRemote: Boolean = false,
     val activeVideoId: String? = null,
+    val isPlayerExpanded: Boolean = false,
+    val activeStream: ResolvedStream? = null,
+    val isLoadingStream: Boolean = false,
+    val streamError: String? = null,
     val isPlaying: Boolean = false,
     val captionsEnabled: Boolean = false,
     val isFullscreen: Boolean = false,
@@ -146,7 +151,7 @@ data class VeloTubeUiState(
 
     val showMiniPlayer: Boolean
         get() = activeVideoId != null &&
-            currentRoute !is VeloTubeRoute.Watch &&
+            !isPlayerExpanded &&
             currentRoute !is VeloTubeRoute.Settings
 
     fun channelFor(channelId: String): Channel =

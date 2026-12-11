@@ -157,7 +157,7 @@ fun VeloTubeTopBar(
                 }
                 is VeloTubeRoute.Library -> {
                     Text(
-                        text = "Library",
+                        text = "You",
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1
                     )
@@ -198,12 +198,13 @@ fun VeloTubeTopBar(
         actions = {
             when (route) {
                 is VeloTubeRoute.Home -> {
-                    SyncStatusPill(
-                        isSyncing = isSyncing,
-                        label = lastSyncedLabel,
-                        onClick = onSyncClick
-                    )
-                    Spacer(Modifier.width(8.dp))
+                    IconButton(onClick = onCastClick) {
+                        Icon(
+                            imageVector = VeloIcons.Cast,
+                            contentDescription = "Cast"
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
                     ProfileAvatarBadge(
                         initials = "SR",
                         onClick = onOpenSettings,
@@ -675,23 +676,7 @@ fun SubscriptionVideoCard(
                     .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             ) {
                 VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
-                if (showSponsorBadge && video.sponsorSegment != null) {
-                    Surface(
-                        color = extendedColors.sponsorGreen.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, extendedColors.sponsorGreen.copy(alpha = 0.6f)),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp)
-                    ) {
-                        Text(
-                            text = "SponsorBlock",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFBBF7D0),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
+
                 Surface(
                     color = extendedColors.onDarkScrim,
                     shape = RoundedCornerShape(8.dp),
@@ -1140,19 +1125,19 @@ fun VeloTubeBottomNavBar(
             selected = currentRoute is VeloTubeRoute.Home,
             onClick = { onSelectTab(VeloTubeRoute.Home) },
             icon = { Icon(VeloIcons.Subscriptions, contentDescription = null) },
-            label = { Text("Subscriptions") }
-        )
-        NavigationBarItem(
-            selected = currentRoute is VeloTubeRoute.Library,
-            onClick = { onSelectTab(VeloTubeRoute.Library) },
-            icon = { Icon(VeloIcons.VideoLibrary, contentDescription = null) },
-            label = { Text("Library") }
+            label = { Text("Home") }
         )
         NavigationBarItem(
             selected = currentRoute is VeloTubeRoute.Search,
             onClick = { onSelectTab(VeloTubeRoute.Search) },
             icon = { Icon(VeloIcons.Search, contentDescription = null) },
             label = { Text("Search") }
+        )
+        NavigationBarItem(
+            selected = currentRoute is VeloTubeRoute.Library,
+            onClick = { onSelectTab(VeloTubeRoute.Library) },
+            icon = { Icon(VeloIcons.VideoLibrary, contentDescription = null) },
+            label = { Text("You") }
         )
     }
 }

@@ -38,6 +38,7 @@ class VeloTubeViewModel : ViewModel() {
     private var playbackJob: Job? = null
     private var syncJob: Job? = null
     private var searchJob: Job? = null
+    private var streamJob: Job? = null
 
     init {
         refreshYouTubeFeed(silent = true)
@@ -53,6 +54,7 @@ class VeloTubeViewModel : ViewModel() {
             }
             state.copy(
                 backStack = nextStack,
+                isPlayerExpanded = false,
                 contextMenuVideoId = null,
                 isFullscreen = false
             )
@@ -62,16 +64,12 @@ class VeloTubeViewModel : ViewModel() {
     fun openChannel(channelId: String) {
         _uiState.update { state ->
             val target = VeloTubeRoute.ChannelDetail(channelId)
-            if (state.currentRoute == target) return@update state
-            if (state.currentRoute is VeloTubeRoute.Watch && state.previousRoute == target) {
-                return@update state.copy(
-                    backStack = state.backStack.dropLast(1),
-                    contextMenuVideoId = null,
-                    isFullscreen = false
-                )
+            if (state.currentRoute == target) {
+                return@update state.copy(isPlayerExpanded = false, isFullscreen = false, contextMenuVideoId = null)
             }
             state.copy(
                 backStack = state.backStack + target,
+                isPlayerExpanded = false,
                 contextMenuVideoId = null,
                 isFullscreen = false
             )
@@ -95,6 +93,10 @@ class VeloTubeViewModel : ViewModel() {
             _uiState.update { it.copy(isFullscreen = false) }
             return true
         }
+        if (current.isPlayerExpanded) {
+            _uiState.update { it.copy(isPlayerExpanded = false) }
+            return true
+        }
         if (current.contextMenuVideoId != null) {
             _uiState.update { it.copy(contextMenuVideoId = null) }
             return true
@@ -108,16 +110,11 @@ class VeloTubeViewModel : ViewModel() {
 
     fun openVideo(videoId: String) {
         val stateNow = _uiState.value
+        val alreadyActive = stateNow.activeVideoId == videoId && stateNow.activeStream?.videoId == videoId
         val targetVideo = stateNow.videos.firstOrNull { it.id == videoId }
             ?: stateNow.remoteSearchResults.firstOrNull { it.id == videoId }
 
         _uiState.update { state ->
-            val currentRoute = state.currentRoute
-            val nextStack = if (currentRoute is VeloTubeRoute.Watch) {
-                state.backStack.dropLast(1) + VeloTubeRoute.Watch(videoId)
-            } else {
-                state.backStack + VeloTubeRoute.Watch(videoId)
-            }
             val mergedVideos = if (targetVideo != null && state.videos.none { it.id == videoId }) {
                 listOf(targetVideo) + state.videos
             } else {
@@ -125,20 +122,68 @@ class VeloTubeViewModel : ViewModel() {
             }
             state.copy(
                 videos = mergedVideos,
-                backStack = nextStack,
                 activeVideoId = videoId,
+                isPlayerExpanded = true,
                 isPlaying = true,
+                isLoadingStream = if (alreadyActive) false else (targetVideo?.isRealYouTube == true),
+                streamError = null,
+                activeStream = if (alreadyActive) state.activeStream else null,
                 contextMenuVideoId = null,
                 isFullscreen = false
             )
         }
 
         if (targetVideo != null && targetVideo.isRealYouTube) {
-            playbackJob?.cancel() // Real WebView player handles playback natively
+            playbackJob?.cancel()
+            if (!alreadyActive) {
+                streamJob?.cancel()
+                streamJob = viewModelScope.launch {
+                    val resolved = YouTubeBackend.resolveStream(targetVideo.id)
+                    _uiState.update { state ->
+                        if (state.activeVideoId != targetVideo.id) return@update state
+                        val updatedVideos = if (resolved != null) {
+                            state.videos.map { v ->
+                                if (v.id == targetVideo.id) {
+                                    v.copy(
+                                        durationSec = if (resolved.durationSec > 0) resolved.durationSec else v.durationSec,
+                                        qualityBadge = resolved.qualityLabel
+                                    )
+                                } else v
+                            }
+                        } else state.videos
+                        state.copy(
+                            videos = updatedVideos,
+                            activeStream = resolved,
+                            isLoadingStream = false,
+                            streamError = if (resolved == null) "Couldn't load stream. Tap to retry." else null
+                        )
+                    }
+                }
+            }
             enrichVideoMetadata(targetVideo.id, targetVideo.durationSec)
         } else {
             ensurePlaybackLoop()
         }
+    }
+
+    fun minimizePlayer() {
+        _uiState.update { it.copy(isPlayerExpanded = false, isFullscreen = false) }
+    }
+
+    fun expandPlayer() {
+        _uiState.update { state ->
+            if (state.activeVideoId != null) state.copy(isPlayerExpanded = true) else state
+        }
+    }
+
+    fun updateLiveProgress(videoId: String, fraction: Float) {
+        _playbackProgress.update { it + (videoId to fraction.coerceIn(0f, 1f)) }
+    }
+
+    fun retryActiveStream() {
+        val id = _uiState.value.activeVideoId ?: return
+        _uiState.update { it.copy(activeStream = null) }
+        openVideo(id)
     }
 
     private fun enrichVideoMetadata(videoId: String, durationSec: Int) {
@@ -207,8 +252,17 @@ class VeloTubeViewModel : ViewModel() {
 
     fun dismissMiniPlayer() {
         playbackJob?.cancel()
+        streamJob?.cancel()
         _uiState.update { state ->
-            state.copy(activeVideoId = null, isPlaying = false)
+            state.copy(
+                activeVideoId = null,
+                isPlayerExpanded = false,
+                activeStream = null,
+                isLoadingStream = false,
+                streamError = null,
+                isPlaying = false,
+                isFullscreen = false
+            )
         }
     }
 
