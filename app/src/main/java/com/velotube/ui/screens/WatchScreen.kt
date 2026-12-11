@@ -90,7 +90,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -118,7 +117,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import coil.compose.AsyncImage
 import com.velotube.data.ChunkedYouTubeDataSource
 import com.velotube.data.ExtractedPlayback
 import com.velotube.data.NewPipeEngine
@@ -129,8 +127,8 @@ import com.velotube.model.VideoComment
 import com.velotube.model.formatCount
 import com.velotube.model.formatTime
 import com.velotube.ui.components.ChannelAvatar
-import com.velotube.ui.components.VeloTubeIcons
-import com.velotube.ui.components.VideoArtwork
+import com.velotube.ui.components.VeloIcons
+import com.velotube.ui.components.VideoThumbnailArtwork
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -633,16 +631,18 @@ fun PersistentYouTubePlayerOverlay(
                         detectVerticalDragGestures(
                             onDragStart = { totalDragY = 0f },
                             onVerticalDrag = { _, dragAmount ->
-                                if (isScreenLocked) return@detectVerticalDragGestures
-                                totalDragY += dragAmount
-                                if (!state.isFullscreen) {
-                                    val next = (collapseProgress.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                    scope.launch { collapseProgress.snapTo(next) }
+                                if (!isScreenLocked) {
+                                    totalDragY += dragAmount
+                                    if (!state.isFullscreen) {
+                                        val next = (collapseProgress.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
+                                        scope.launch { collapseProgress.snapTo(next) }
+                                    }
                                 }
                             },
                             onDragEnd = {
-                                if (isScreenLocked) return@onDragEnd
-                                if (state.isFullscreen) {
+                                if (isScreenLocked) {
+                                    // locked
+                                } else if (state.isFullscreen) {
                                     if (totalDragY > 90f) onSetFullscreen(false)
                                 } else if (state.isPlayerExpanded) {
                                     when {
@@ -745,16 +745,7 @@ fun PersistentYouTubePlayerOverlay(
 
                 // Thumbnail poster ONLY while waiting for first decoded frame
                 if (!isVideoReady) {
-                    if (!video.thumbnailUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = video.thumbnailUrl,
-                            contentDescription = video.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        VideoArtwork(video = video, modifier = Modifier.fillMaxSize())
-                    }
+                    VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
                 }
 
                 // Buffering spinner
@@ -882,7 +873,7 @@ fun PersistentYouTubePlayerOverlay(
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                             ) {
                                 Icon(
-                                    imageVector = VeloTubeIcons.Lock,
+                                    imageVector = VeloIcons.Lock,
                                     contentDescription = "Unlock screen",
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp)
@@ -932,7 +923,7 @@ fun PersistentYouTubePlayerOverlay(
                                     }
                                 ) {
                                     Icon(
-                                        imageVector = VeloTubeIcons.KeyboardArrowDown,
+                                        imageVector = VeloIcons.KeyboardArrowDown,
                                         contentDescription = "Minimize player",
                                         tint = Color.White
                                     )
@@ -954,7 +945,7 @@ fun PersistentYouTubePlayerOverlay(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (state.autoplayEnabled) VeloTubeIcons.PlayArrow else VeloTubeIcons.Pause,
+                                            imageVector = if (state.autoplayEnabled) VeloIcons.PlayArrow else VeloIcons.Pause,
                                             contentDescription = "Autoplay",
                                             tint = Color.White,
                                             modifier = Modifier.size(14.dp)
@@ -964,7 +955,7 @@ fun PersistentYouTubePlayerOverlay(
 
                                 IconButton(onClick = onCastClick) {
                                     Icon(
-                                        imageVector = VeloTubeIcons.Cast,
+                                        imageVector = VeloIcons.Cast,
                                         contentDescription = "Cast",
                                         tint = Color.White,
                                         modifier = Modifier.size(21.dp)
@@ -973,7 +964,7 @@ fun PersistentYouTubePlayerOverlay(
 
                                 IconButton(onClick = onToggleCaptions) {
                                     Icon(
-                                        imageVector = if (state.captionsEnabled) VeloTubeIcons.ClosedCaption else VeloTubeIcons.ClosedCaptionOff,
+                                        imageVector = if (state.captionsEnabled) VeloIcons.ClosedCaption else VeloIcons.ClosedCaptionOff,
                                         contentDescription = "Captions",
                                         tint = if (state.captionsEnabled) MaterialTheme.colorScheme.primary else Color.White,
                                         modifier = Modifier.size(22.dp)
@@ -982,7 +973,7 @@ fun PersistentYouTubePlayerOverlay(
 
                                 IconButton(onClick = { activeSheetPage = PlayerSheetPage.MAIN }) {
                                     Icon(
-                                        imageVector = VeloTubeIcons.Settings,
+                                        imageVector = VeloIcons.Settings,
                                         contentDescription = "Player settings",
                                         tint = Color.White,
                                         modifier = Modifier.size(22.dp)
@@ -1008,7 +999,7 @@ fun PersistentYouTubePlayerOverlay(
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Icon(
-                                        imageVector = VeloTubeIcons.Replay10,
+                                        imageVector = VeloIcons.Replay10,
                                         contentDescription = "Rewind 10 seconds"
                                     )
                                 }
@@ -1026,7 +1017,7 @@ fun PersistentYouTubePlayerOverlay(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = if (state.isPlaying) VeloTubeIcons.Pause else VeloTubeIcons.PlayArrow,
+                                            imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
                                             contentDescription = if (state.isPlaying) "Pause" else "Play",
                                             modifier = Modifier.size(34.dp)
                                         )
@@ -1045,7 +1036,7 @@ fun PersistentYouTubePlayerOverlay(
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Icon(
-                                        imageVector = VeloTubeIcons.Forward10,
+                                        imageVector = VeloIcons.Forward10,
                                         contentDescription = "Forward 10 seconds"
                                     )
                                 }
@@ -1092,7 +1083,7 @@ fun PersistentYouTubePlayerOverlay(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Icon(
-                                                imageVector = VeloTubeIcons.ChevronRight,
+                                                imageVector = VeloIcons.ChevronRight,
                                                 contentDescription = "Chapters",
                                                 tint = Color.White.copy(alpha = 0.85f),
                                                 modifier = Modifier.size(16.dp)
@@ -1124,7 +1115,7 @@ fun PersistentYouTubePlayerOverlay(
                                         modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (state.isFullscreen) VeloTubeIcons.FullscreenExit else VeloTubeIcons.Fullscreen,
+                                            imageVector = if (state.isFullscreen) VeloIcons.FullscreenExit else VeloIcons.Fullscreen,
                                             contentDescription = if (state.isFullscreen) "Exit fullscreen" else "Fullscreen",
                                             tint = Color.White,
                                             modifier = Modifier.size(22.dp)
@@ -1172,7 +1163,7 @@ fun PersistentYouTubePlayerOverlay(
                                 .size(28.dp)
                         ) {
                             Icon(
-                                imageVector = VeloTubeIcons.Close,
+                                imageVector = VeloIcons.Close,
                                 contentDescription = "Close mini player",
                                 modifier = Modifier.size(16.dp)
                             )
@@ -1189,7 +1180,7 @@ fun PersistentYouTubePlayerOverlay(
                                 .size(40.dp)
                         ) {
                             Icon(
-                                imageVector = if (state.isPlaying) VeloTubeIcons.Pause else VeloTubeIcons.PlayArrow,
+                                imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
                                 contentDescription = if (state.isPlaying) "Pause" else "Play",
                                 modifier = Modifier.size(22.dp)
                             )
@@ -1493,7 +1484,7 @@ private fun WatchMetadataContent(
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
                                 Icon(
-                                    imageVector = VeloTubeIcons.ThumbUp,
+                                    imageVector = VeloIcons.ThumbUp,
                                     contentDescription = "Like",
                                     tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp)
@@ -1519,7 +1510,7 @@ private fun WatchMetadataContent(
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
                                 Icon(
-                                    imageVector = VeloTubeIcons.ThumbDown,
+                                    imageVector = VeloIcons.ThumbDown,
                                     contentDescription = "Dislike",
                                     tint = if (isDisliked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp)
@@ -1545,7 +1536,7 @@ private fun WatchMetadataContent(
                         )
                     ) {
                         Icon(
-                            imageVector = if (isWatchLater) VeloTubeIcons.Bookmark else VeloTubeIcons.BookmarkBorder,
+                            imageVector = if (isWatchLater) VeloIcons.Bookmark else VeloIcons.BookmarkBorder,
                             contentDescription = "Watch later"
                         )
                     }
@@ -1560,7 +1551,7 @@ private fun WatchMetadataContent(
                         )
                     ) {
                         Icon(
-                            imageVector = VeloTubeIcons.PlaylistAdd,
+                            imageVector = VeloIcons.PlaylistAdd,
                             contentDescription = "Save to playlist"
                         )
                     }
@@ -1575,7 +1566,7 @@ private fun WatchMetadataContent(
                         )
                     ) {
                         Icon(
-                            imageVector = VeloTubeIcons.Share,
+                            imageVector = VeloIcons.Share,
                             contentDescription = "Share"
                         )
                     }
@@ -1643,16 +1634,7 @@ private fun WatchMetadataContent(
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 ) {
-                    if (!nextVideo.thumbnailUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = nextVideo.thumbnailUrl,
-                            contentDescription = nextVideo.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        VideoArtwork(video = nextVideo, modifier = Modifier.fillMaxSize())
-                    }
+                    VideoThumbnailArtwork(video = nextVideo, modifier = Modifier.fillMaxSize())
                     Surface(
                         color = Color.Black.copy(alpha = 0.78f),
                         shape = RoundedCornerShape(6.dp),
@@ -1720,39 +1702,39 @@ private fun PlayerSettingsMainSheet(
             .padding(bottom = 12.dp)
     ) {
         PlayerSettingActionRow(
-            icon = VeloTubeIcons.Tune,
+            icon = VeloIcons.Tune,
             title = "Quality",
             trailingValue = qualityValue,
             badgeText = if (hasPremiumStream) "Premium" else null,
             onClick = onQuality
         )
         PlayerSettingActionRow(
-            icon = VeloTubeIcons.Speed,
+            icon = VeloIcons.Speed,
             title = "Playback speed",
             trailingValue = speedValue,
             onClick = onSpeed
         )
         PlayerSettingActionRow(
-            icon = VeloTubeIcons.ClosedCaptionOff,
+            icon = VeloIcons.ClosedCaptionOff,
             title = "Captions",
             trailingValue = captionsValue,
             onClick = onCaptions
         )
         PlayerSettingActionRow(
-            icon = VeloTubeIcons.AudioTrack,
+            icon = VeloIcons.AudioTrack,
             title = "Audio track",
             trailingValue = audioValue,
             onClick = onAudio
         )
         PlayerSettingActionRow(
-            icon = VeloTubeIcons.Lock,
+            icon = VeloIcons.Lock,
             title = "Lock screen",
             trailingValue = null,
             showChevron = false,
             onClick = onLockScreen
         )
         PlayerSettingActionRow(
-            icon = VeloTubeIcons.Settings,
+            icon = VeloIcons.Settings,
             title = "More",
             trailingValue = null,
             onClick = onMore
@@ -1785,31 +1767,31 @@ private fun PlayerSettingsMoreSheet(
         SheetHeader(title = "More settings", onBack = onBack)
 
         PlayerSettingToggleRow(
-            icon = VeloTubeIcons.Loop,
+            icon = VeloIcons.Loop,
             title = "Loop video",
             checked = loopVideo,
             onCheckedChange = { onToggleLoop() }
         )
         PlayerSettingToggleRow(
-            icon = VeloTubeIcons.Ambient,
+            icon = VeloIcons.Ambient,
             title = "Ambient mode",
             checked = ambientMode,
             onCheckedChange = { onToggleAmbient() }
         )
         PlayerSettingToggleRow(
-            icon = VeloTubeIcons.Equalizer,
+            icon = VeloIcons.Equalizer,
             title = "Stable volume",
             checked = stableVolume,
             onCheckedChange = { onToggleStableVolume() }
         )
         PlayerSettingActionRow(
-            icon = VeloTubeIcons.Timer,
+            icon = VeloIcons.Timer,
             title = "Sleep timer",
             trailingValue = sleepTimerMinutes?.let { "${it}m" } ?: "Off",
             onClick = onOpenSleepTimer
         )
         PlayerSettingToggleRow(
-            icon = VeloTubeIcons.Tune,
+            icon = VeloIcons.Tune,
             title = "Stats for nerds",
             checked = statsForNerds,
             onCheckedChange = { onToggleStats() }
@@ -2098,7 +2080,7 @@ private fun SheetHeader(title: String, onBack: () -> Unit) {
             .padding(bottom = 6.dp)
     ) {
         IconButton(onClick = onBack) {
-            Icon(imageVector = VeloTubeIcons.ArrowBack, contentDescription = "Back")
+            Icon(imageVector = VeloIcons.ArrowBack, contentDescription = "Back")
         }
         Text(
             text = title,
@@ -2168,7 +2150,7 @@ private fun PlayerSettingActionRow(
             }
             if (showChevron) {
                 Icon(
-                    imageVector = VeloTubeIcons.ChevronRight,
+                    imageVector = VeloIcons.ChevronRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
@@ -2280,7 +2262,7 @@ private fun SelectionRow(
             }
             if (selected) {
                 Icon(
-                    imageVector = VeloTubeIcons.Check,
+                    imageVector = VeloIcons.Check,
                     contentDescription = "Selected",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
