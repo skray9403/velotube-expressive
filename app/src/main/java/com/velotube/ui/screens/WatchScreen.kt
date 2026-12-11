@@ -69,6 +69,7 @@ import com.velotube.model.formatCount
 import com.velotube.model.formatTime
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -822,26 +823,50 @@ private fun YouTubeEmbedPlayer(
     modifier: Modifier = Modifier
 ) {
     val embedKey = "$videoId:$captionsEnabled"
+    val appOrigin = "https://com.velotube"
     val iframeHtml = remember(videoId, captionsEnabled) {
         val cc = if (captionsEnabled) 1 else 0
-        val src = "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=0&cc_load_policy=$cc&enablejsapi=1&origin=https://www.youtube.com"
         """
         <!DOCTYPE html>
         <html>
         <head>
           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+          <meta name="referrer" content="strict-origin-when-cross-origin">
           <style>
-            html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-            iframe { position: fixed; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+            html, body, #player { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
           </style>
         </head>
         <body>
-          <iframe
-            src="$src"
-            referrerpolicy="strict-origin-when-cross-origin"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowfullscreen>
-          </iframe>
+          <div id="player"></div>
+          <script src="https://www.youtube.com/iframe_api"></script>
+          <script>
+            function onYouTubeIframeAPIReady() {
+              new YT.Player('player', {
+                width: '100%',
+                height: '100%',
+                videoId: '$videoId',
+                host: 'https://www.youtube-nocookie.com',
+                playerVars: {
+                  autoplay: 1,
+                  playsinline: 1,
+                  rel: 0,
+                  modestbranding: 1,
+                  fs: 0,
+                  cc_load_policy: $cc,
+                  origin: '$appOrigin'
+                },
+                events: {
+                  onReady: function(e) {
+                    try { e.target.playVideo(); } catch (_) {}
+                  },
+                  onError: function(e) {
+                    // Fallback to mobile web player if embed is blocked (101/150/152/153)
+                    window.location.replace('https://m.youtube.com/watch?v=$videoId');
+                  }
+                }
+              });
+            }
+          </script>
         </body>
         </html>
         """.trimIndent()
@@ -851,23 +876,25 @@ private fun YouTubeEmbedPlayer(
         factory = { context ->
             WebView(context).apply {
                 setBackgroundColor(AndroidColor.BLACK)
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(this@apply, true)
+                }
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.cacheMode = WebSettings.LOAD_DEFAULT
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                settings.userAgentString =
-                    "Mozilla/5.0 (Linux; Android 15; Pixel 8a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                 webChromeClient = WebChromeClient()
                 webViewClient = WebViewClient()
                 tag = embedKey
-                loadDataWithBaseURL("https://www.youtube.com", iframeHtml, "text/html", "utf-8", null)
+                loadDataWithBaseURL("$appOrigin/", iframeHtml, "text/html", "utf-8", null)
             }
         },
         update = { webView ->
             if (webView.tag != embedKey) {
                 webView.tag = embedKey
-                webView.loadDataWithBaseURL("https://www.youtube.com", iframeHtml, "text/html", "utf-8", null)
+                webView.loadDataWithBaseURL("$appOrigin/", iframeHtml, "text/html", "utf-8", null)
             }
         },
         onRelease = { webView ->
