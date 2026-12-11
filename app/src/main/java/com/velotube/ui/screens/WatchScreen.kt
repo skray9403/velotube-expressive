@@ -533,6 +533,10 @@ fun PersistentYouTubePlayerOverlay(
     // 1:1 finger-tracked morphing progress: 0f = Expanded Watch, 1f = Floating 16:9 PiP
     val collapseProgress = remember { Animatable(if (state.isPlayerExpanded) 0f else 1f) }
     var gestureTarget by remember { mutableStateOf<Float?>(null) }
+    // 1:1 visual pull indicator: 0f = idle, 0f..1f = swiping UP to enter fullscreen OR swiping DOWN to exit fullscreen
+    val fullscreenDragProgress = remember { Animatable(0f) }
+    var isDraggingForFullscreen by remember { mutableStateOf(false) }
+    var fullscreenThresholdCrossed by remember { mutableStateOf(false) }
 
     // 4-corner 2D magnetic PiP docking state
     var pipCorner by remember { mutableStateOf(PipCorner.BOTTOM_END) }
@@ -732,9 +736,21 @@ fun PersistentYouTubePlayerOverlay(
                     .height(currentPlayerH)
                     .graphicsLayer {
                         val e = entryProgress.value.coerceIn(0f, 1f)
-                        val s = 0.96f + (0.04f * e)
+                        val fs = fullscreenDragProgress.value.coerceIn(0f, 1f)
+                        val fsScale = if (state.isFullscreen) {
+                            1f - (0.12f * fs)
+                        } else {
+                            1f + (0.07f * fs)
+                        }
+                        val fsTransY = if (state.isFullscreen) {
+                            fs * 110f
+                        } else {
+                            -fs * 28f
+                        }
+                        val s = (0.96f + (0.04f * e)) * fsScale
                         scaleX = s
                         scaleY = s
+                        translationY = fsTransY
                         alpha = e
                     }
                     .shadow(
@@ -806,16 +822,43 @@ fun PersistentYouTubePlayerOverlay(
                             // Expanded / Fullscreen vertical gesture with real VelocityTracker spring handoff
                             val tracker = VelocityTracker()
                             var totalDragY = 0f
+                            val fsPullRangePx = with(density) { 115.dp.toPx() }
                             detectVerticalDragGestures(
                                 onDragStart = {
                                     tracker.resetTracking()
                                     totalDragY = 0f
+                                    fullscreenThresholdCrossed = false
+                                    isDraggingForFullscreen = false
                                 },
                                 onVerticalDrag = { change, dragAmount ->
                                     if (!isScreenLocked) {
                                         tracker.addPosition(change.uptimeMillis, change.position)
                                         totalDragY += dragAmount
-                                        if (!state.isFullscreen) {
+                                        if (state.isFullscreen) {
+                                            val pullDown = (totalDragY / fsPullRangePx).coerceIn(0f, 1f)
+                                            isDraggingForFullscreen = pullDown > 0.04f
+                                            if (pullDown >= 0.62f && !fullscreenThresholdCrossed) {
+                                                fullscreenThresholdCrossed = true
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (pullDown < 0.55f && fullscreenThresholdCrossed) {
+                                                fullscreenThresholdCrossed = false
+                                            }
+                                            scope.launch { fullscreenDragProgress.snapTo(pullDown) }
+                                        } else if (totalDragY < 0f && collapseProgress.value <= 0.02f) {
+                                            val pullUp = (-totalDragY / fsPullRangePx).coerceIn(0f, 1f)
+                                            isDraggingForFullscreen = pullUp > 0.04f
+                                            if (pullUp >= 0.62f && !fullscreenThresholdCrossed) {
+                                                fullscreenThresholdCrossed = true
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (pullUp < 0.55f && fullscreenThresholdCrossed) {
+                                                fullscreenThresholdCrossed = false
+                                            }
+                                            scope.launch { fullscreenDragProgress.snapTo(pullUp) }
+                                        } else {
+                                            if (isDraggingForFullscreen) {
+                                                isDraggingForFullscreen = false
+                                                scope.launch { fullscreenDragProgress.snapTo(0f) }
+                                            }
                                             val next = (collapseProgress.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
                                             scope.launch { collapseProgress.snapTo(next) }
                                         }
@@ -825,16 +868,21 @@ fun PersistentYouTubePlayerOverlay(
                                     val velY = tracker.calculateVelocity().y
                                     val normVel = (velY / dragRangePx).coerceIn(-8f, 8f)
                                     val projected = collapseProgress.value + projectMomentum(velY) / dragRangePx
+                                    val fsProgress = fullscreenDragProgress.value
+                                    isDraggingForFullscreen = false
+                                    fullscreenThresholdCrossed = false
+                                    scope.launch { fullscreenDragProgress.animateTo(0f, animationSpec = snappyUiSpring) }
+
                                     if (isScreenLocked) {
                                         // locked
                                     } else if (state.isFullscreen) {
-                                        if (totalDragY > 80f || velY > 700f) {
+                                        if (fsProgress >= 0.62f || velY > 700f) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSetFullscreen(false)
                                         }
                                     } else {
                                         when {
-                                            (totalDragY < -80f || velY < -800f) && collapseProgress.value < 0.08f -> {
+                                            (fsProgress >= 0.62f || velY < -780f) && collapseProgress.value < 0.08f -> {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSetFullscreen(true)
                                             }
@@ -855,6 +903,9 @@ fun PersistentYouTubePlayerOverlay(
                                     }
                                 },
                                 onDragCancel = {
+                                    isDraggingForFullscreen = false
+                                    fullscreenThresholdCrossed = false
+                                    scope.launch { fullscreenDragProgress.animateTo(0f, animationSpec = snappyUiSpring) }
                                     val target = if (state.isPlayerExpanded || state.isFullscreen) 0f else 1f
                                     scope.launch { collapseProgress.animateTo(target, animationSpec = snappyUiSpring) }
                                 }
@@ -970,6 +1021,44 @@ fun PersistentYouTubePlayerOverlay(
                             FilledTonalButton(onClick = onRetryStream) {
                                 Text("Retry")
                             }
+                        }
+                    }
+                }
+
+                // 1:1 Interactive Swipe-Up / Swipe-Down Fullscreen Pill Indicator (matches YouTube)
+                AnimatedVisibility(
+                    visible = isDraggingForFullscreen && p < 0.2f,
+                    enter = fadeIn() + scaleIn(initialScale = 0.86f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.90f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 18.dp)
+                ) {
+                    val ready = fullscreenThresholdCrossed
+                    Surface(
+                        color = if (ready) MaterialTheme.colorScheme.primaryContainer else Color.Black.copy(alpha = 0.78f),
+                        contentColor = if (ready) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (state.isFullscreen) VeloIcons.FullscreenExit else VeloIcons.Fullscreen,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = when {
+                                    state.isFullscreen && ready -> "Release to exit fullscreen"
+                                    state.isFullscreen -> "Swipe down to exit"
+                                    ready -> "Release for fullscreen"
+                                    else -> "Swipe up for fullscreen"
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
                         }
                     }
                 }
@@ -1103,8 +1192,10 @@ fun PersistentYouTubePlayerOverlay(
                             ) {
                                 IconButton(
                                     onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         if (state.isFullscreen) onSetFullscreen(false) else onMinimize()
-                                    }
+                                    },
+                                    modifier = Modifier.tactilePress(0.84f)
                                 ) {
                                     Icon(
                                         imageVector = VeloIcons.KeyboardArrowDown,
@@ -1120,8 +1211,12 @@ fun PersistentYouTubePlayerOverlay(
                                     color = if (state.autoplayEnabled) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.4f),
                                     shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier
+                                        .tactilePress(0.86f)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .clickable(onClick = onToggleAutoplay)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleAutoplay()
+                                        }
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1137,7 +1232,7 @@ fun PersistentYouTubePlayerOverlay(
                                     }
                                 }
 
-                                IconButton(onClick = onCastClick) {
+                                IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCastClick() }, modifier = Modifier.tactilePress(0.84f)) {
                                     Icon(
                                         imageVector = VeloIcons.Cast,
                                         contentDescription = "Cast",
@@ -1146,7 +1241,7 @@ fun PersistentYouTubePlayerOverlay(
                                     )
                                 }
 
-                                IconButton(onClick = onToggleCaptions) {
+                                IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onToggleCaptions() }, modifier = Modifier.tactilePress(0.84f)) {
                                     Icon(
                                         imageVector = if (state.captionsEnabled) VeloIcons.ClosedCaption else VeloIcons.ClosedCaptionOff,
                                         contentDescription = "Captions",
@@ -1155,7 +1250,7 @@ fun PersistentYouTubePlayerOverlay(
                                     )
                                 }
 
-                                IconButton(onClick = { activeSheetPage = PlayerSheetPage.MAIN }) {
+                                IconButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); activeSheetPage = PlayerSheetPage.MAIN }, modifier = Modifier.tactilePress(0.84f)) {
                                     Icon(
                                         imageVector = VeloIcons.Settings,
                                         contentDescription = "Player settings",
@@ -1180,7 +1275,7 @@ fun PersistentYouTubePlayerOverlay(
                                         containerColor = Color.Black.copy(alpha = 0.45f),
                                         contentColor = Color.White
                                     ),
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(44.dp).tactilePress(0.84f)
                                 ) {
                                     Icon(
                                         imageVector = VeloIcons.Replay10,
@@ -1217,7 +1312,7 @@ fun PersistentYouTubePlayerOverlay(
                                         containerColor = Color.Black.copy(alpha = 0.45f),
                                         contentColor = Color.White
                                     ),
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(44.dp).tactilePress(0.84f)
                                 ) {
                                     Icon(
                                         imageVector = VeloIcons.Forward10,
@@ -1295,8 +1390,11 @@ fun PersistentYouTubePlayerOverlay(
                                     }
 
                                     IconButton(
-                                        onClick = { onSetFullscreen(!state.isFullscreen) },
-                                        modifier = Modifier.size(36.dp)
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSetFullscreen(!state.isFullscreen)
+                                        },
+                                        modifier = Modifier.size(36.dp).tactilePress(0.84f)
                                     ) {
                                         Icon(
                                             imageVector = if (state.isFullscreen) VeloIcons.FullscreenExit else VeloIcons.Fullscreen,
@@ -1623,6 +1721,7 @@ private fun WatchMetadataContent(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .tactilePress(0.96f)
                         .clip(RoundedCornerShape(16.dp))
                         .clickable { onOpenChannel(channel.id) }
                         .padding(vertical = 4.dp)

@@ -86,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -1191,6 +1192,7 @@ fun VeloTubeBottomNavBar(
                         modifier = Modifier
                             .height(40.dp)
                             .width(56.dp)
+                            .tactilePress(0.84f)
                             .graphicsLayer {
                                 scaleX = pillScale
                                 scaleY = pillScale
@@ -1384,4 +1386,26 @@ fun Modifier.expressivePressScale(
         scaleX = scale
         scaleY = scale
     }
+}
+
+fun Modifier.tactilePress(pressedScale: Float = 0.94f): Modifier = composed {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 950f),
+        label = "tactilePressScale"
+    )
+    this
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    pressed = event.changes.any { it.pressed }
+                }
+            }
+        }
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
 }

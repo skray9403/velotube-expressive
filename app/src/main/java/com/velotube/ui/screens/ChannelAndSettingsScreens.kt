@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -48,6 +50,7 @@ import com.velotube.ui.components.ChannelAvatar
 import com.velotube.ui.components.ExpressiveTogglePill
 import com.velotube.ui.components.ProfileAvatarBadge
 import com.velotube.ui.components.SubscriptionVideoCard
+import com.velotube.ui.components.tactilePress
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -310,6 +313,7 @@ fun SettingsScreen(
                                     shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .tactilePress(0.90f)
                                         .clip(RoundedCornerShape(999.dp))
                                         .clickable {
                                             onUpdateSettings { it.copy(preferredVideoCodec = codec) }
@@ -468,6 +472,7 @@ private fun SegmentedToggleRow(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier
             .fillMaxWidth()
+            .tactilePress(0.98f)
             .clip(shape)
             .toggleable(
                 value = checked,
