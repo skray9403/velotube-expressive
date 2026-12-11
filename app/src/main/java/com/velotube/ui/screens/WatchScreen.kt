@@ -876,9 +876,10 @@ private fun YouTubeEmbedPlayer(
         factory = { context ->
             WebView(context).apply {
                 setBackgroundColor(AndroidColor.BLACK)
+                val webView = this
                 CookieManager.getInstance().apply {
                     setAcceptCookie(true)
-                    setAcceptThirdPartyCookies(this@apply, true)
+                    setAcceptThirdPartyCookies(webView, true)
                 }
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
