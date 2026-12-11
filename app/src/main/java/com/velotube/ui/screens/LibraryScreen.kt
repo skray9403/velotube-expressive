@@ -43,7 +43,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.velotube.model.VeloTubeUiState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import com.velotube.ui.components.ChannelAvatar
+import com.velotube.ui.components.expressivePressScale
 import com.velotube.ui.components.VideoThumbnailArtwork
 import com.velotube.ui.components.WatchLaterCard
 
@@ -386,11 +389,15 @@ private fun LibraryStatCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interaction,
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier.semantics(mergeDescendants = true) {}
+        modifier = modifier
+            .expressivePressScale(interaction, 0.96f)
+            .semantics(mergeDescendants = true) {}
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

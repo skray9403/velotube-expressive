@@ -102,7 +102,7 @@ fun HomeScreen(
                 Text(
                     text = "Subscriptions",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    modifier = Modifier.animateItem().padding(horizontal = 16.dp)
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -163,7 +163,7 @@ fun HomeScreen(
                     onVideoClick = { onOpenVideo(video.id) },
                     onChannelClick = { onOpenChannel(video.channelId) },
                     onMenuClick = { onOpenVideoMenu(video.id) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    modifier = Modifier.animateItem().padding(horizontal = 16.dp)
                 )
             }
         }

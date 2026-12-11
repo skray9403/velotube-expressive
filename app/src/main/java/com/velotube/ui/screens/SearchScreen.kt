@@ -135,6 +135,7 @@ fun SearchScreen(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier
+                        .animateItem()
                         .fillMaxWidth()
                         .clickable { onOpenVideo(video.id) }
                 ) {

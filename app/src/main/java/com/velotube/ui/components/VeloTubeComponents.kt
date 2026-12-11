@@ -27,6 +27,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.composed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -472,12 +474,19 @@ fun VideoThumbnailArtwork(
         }
     ) {
         val loaded = bitmap
+        val imageAlpha by animateFloatAsState(
+            targetValue = if (loaded != null) 1f else 0f,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "thumbFade"
+        )
         if (loaded != null) {
             Image(
                 bitmap = loaded,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = imageAlpha }
             )
         }
     }
@@ -493,11 +502,15 @@ fun ContinueWatchingCard(
     modifier: Modifier = Modifier
 ) {
     val extendedColors = LocalVeloTubeColors.current
+    val cwInteraction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = cwInteraction,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.width(236.dp)
+        modifier = modifier
+            .width(236.dp)
+            .expressivePressScale(cwInteraction, 0.96f)
     ) {
         Column {
             Box(
@@ -570,11 +583,15 @@ fun WatchLaterCard(
     modifier: Modifier = Modifier
 ) {
     val extendedColors = LocalVeloTubeColors.current
+    val wlInteraction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = wlInteraction,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.width(192.dp)
+        modifier = modifier
+            .width(192.dp)
+            .expressivePressScale(wlInteraction, 0.96f)
     ) {
         Column {
             Box(
@@ -632,11 +649,15 @@ fun SubscriptionVideoCard(
     modifier: Modifier = Modifier
 ) {
     val extendedColors = LocalVeloTubeColors.current
+    val cardInteraction = remember { MutableInteractionSource() }
     Surface(
         onClick = onVideoClick,
+        interactionSource = cardInteraction,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .expressivePressScale(cardInteraction, 0.98f)
     ) {
         Column {
             Box(
@@ -1209,5 +1230,22 @@ fun VeloTubeBottomChrome(
                 label = { Text("Search") }
             )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+fun Modifier.expressivePressScale(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.97f
+): Modifier = composed {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "pressScale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
     }
 }

@@ -180,6 +180,7 @@ fun WatchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
+                            .animateItem()
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                     ) {
@@ -336,6 +337,7 @@ fun WatchScreen(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
+                            .animateItem()
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                     ) {
@@ -374,6 +376,7 @@ fun WatchScreen(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier
+                            .animateItem()
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                     ) {
@@ -818,10 +821,32 @@ private fun YouTubeEmbedPlayer(
     captionsEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val embedUrl = remember(videoId, captionsEnabled) {
+    val embedKey = "$videoId:$captionsEnabled"
+    val iframeHtml = remember(videoId, captionsEnabled) {
         val cc = if (captionsEnabled) 1 else 0
-        "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&cc_load_policy=$cc"
+        val src = "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=0&cc_load_policy=$cc&enablejsapi=1&origin=https://www.youtube.com"
+        """
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+          <style>
+            html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+            iframe { position: fixed; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+          </style>
+        </head>
+        <body>
+          <iframe
+            src="$src"
+            referrerpolicy="strict-origin-when-cross-origin"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen>
+          </iframe>
+        </body>
+        </html>
+        """.trimIndent()
     }
+
     AndroidView(
         factory = { context ->
             WebView(context).apply {
@@ -830,14 +855,19 @@ private fun YouTubeEmbedPlayer(
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.cacheMode = WebSettings.LOAD_DEFAULT
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                settings.userAgentString =
+                    "Mozilla/5.0 (Linux; Android 15; Pixel 8a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                 webChromeClient = WebChromeClient()
                 webViewClient = WebViewClient()
-                loadUrl(embedUrl)
+                tag = embedKey
+                loadDataWithBaseURL("https://www.youtube.com", iframeHtml, "text/html", "utf-8", null)
             }
         },
         update = { webView ->
-            if (webView.url != embedUrl) {
-                webView.loadUrl(embedUrl)
+            if (webView.tag != embedKey) {
+                webView.tag = embedKey
+                webView.loadDataWithBaseURL("https://www.youtube.com", iframeHtml, "text/html", "utf-8", null)
             }
         },
         onRelease = { webView ->

@@ -3,6 +3,17 @@ package com.velotube.ui
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -247,7 +258,41 @@ private fun RouteScaffold(
             .fillMaxSize()
             .padding(top = innerPadding.calculateTopPadding())
 
-        when (route) {
+        val spatialIntSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+        val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+
+        AnimatedContent(
+            targetState = route,
+            transitionSpec = {
+                when {
+                    targetState is VeloTubeRoute.Watch -> {
+                        (slideInVertically(spatialIntSpec) { it / 6 } +
+                            scaleIn(initialScale = 0.95f, animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                            fadeIn(effectsSpec)) togetherWith fadeOut(effectsSpec)
+                    }
+                    initialState is VeloTubeRoute.Watch -> {
+                        fadeIn(effectsSpec) togetherWith
+                            (slideOutVertically(spatialIntSpec) { it / 6 } +
+                                scaleOut(targetScale = 0.95f, animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
+                                fadeOut(effectsSpec))
+                    }
+                    targetState is VeloTubeRoute.ChannelDetail || targetState is VeloTubeRoute.Settings -> {
+                        (slideInHorizontally(spatialIntSpec) { it / 4 } + fadeIn(effectsSpec)) togetherWith
+                            (slideOutHorizontally(spatialIntSpec) { -it / 8 } + fadeOut(effectsSpec))
+                    }
+                    initialState is VeloTubeRoute.ChannelDetail || initialState is VeloTubeRoute.Settings -> {
+                        (slideInHorizontally(spatialIntSpec) { -it / 8 } + fadeIn(effectsSpec)) togetherWith
+                            (slideOutHorizontally(spatialIntSpec) { it / 4 } + fadeOut(effectsSpec))
+                    }
+                    else -> {
+                        (fadeIn(effectsSpec) + scaleIn(initialScale = 0.98f, animationSpec = MaterialTheme.motionScheme.fastSpatialSpec())) togetherWith
+                            fadeOut(effectsSpec)
+                    }
+                }
+            },
+            label = "routeTransition"
+        ) { targetRoute ->
+        when (targetRoute) {
             is VeloTubeRoute.Home -> {
                 HomeScreen(
                     state = state,
@@ -281,7 +326,7 @@ private fun RouteScaffold(
             }
             is VeloTubeRoute.Watch -> {
                 WatchScreen(
-                    videoId = route.videoId,
+                    videoId = targetRoute.videoId,
                     state = state,
                     progressFlow = viewModel.playbackProgress,
                     bottomPadding = innerPadding,
@@ -306,7 +351,7 @@ private fun RouteScaffold(
             }
             is VeloTubeRoute.ChannelDetail -> {
                 ChannelScreen(
-                    channelId = route.channelId,
+                    channelId = targetRoute.channelId,
                     state = state,
                     bottomPadding = innerPadding,
                     onToggleSubscribe = viewModel::toggleSubscribe,
@@ -323,6 +368,7 @@ private fun RouteScaffold(
                     modifier = contentModifier
                 )
             }
+        }
         }
     }
 }
