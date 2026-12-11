@@ -259,6 +259,8 @@ private fun RouteScaffold(
             .padding(top = innerPadding.calculateTopPadding())
 
         val spatialIntSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+        val defaultFloatSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+        val fastFloatSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
         val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
         AnimatedContent(
@@ -267,13 +269,13 @@ private fun RouteScaffold(
                 when {
                     targetState is VeloTubeRoute.Watch -> {
                         (slideInVertically(spatialIntSpec) { it / 6 } +
-                            scaleIn(initialScale = 0.95f, animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                            scaleIn(initialScale = 0.95f, animationSpec = defaultFloatSpec) +
                             fadeIn(effectsSpec)) togetherWith fadeOut(effectsSpec)
                     }
                     initialState is VeloTubeRoute.Watch -> {
                         fadeIn(effectsSpec) togetherWith
                             (slideOutVertically(spatialIntSpec) { it / 6 } +
-                                scaleOut(targetScale = 0.95f, animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
+                                scaleOut(targetScale = 0.95f, animationSpec = fastFloatSpec) +
                                 fadeOut(effectsSpec))
                     }
                     targetState is VeloTubeRoute.ChannelDetail || targetState is VeloTubeRoute.Settings -> {
@@ -285,7 +287,7 @@ private fun RouteScaffold(
                             (slideOutHorizontally(spatialIntSpec) { it / 4 } + fadeOut(effectsSpec))
                     }
                     else -> {
-                        (fadeIn(effectsSpec) + scaleIn(initialScale = 0.98f, animationSpec = MaterialTheme.motionScheme.fastSpatialSpec())) togetherWith
+                        (fadeIn(effectsSpec) + scaleIn(initialScale = 0.98f, animationSpec = fastFloatSpec)) togetherWith
                             fadeOut(effectsSpec)
                     }
                 }
