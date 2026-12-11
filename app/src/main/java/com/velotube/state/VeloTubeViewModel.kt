@@ -144,6 +144,17 @@ class VeloTubeViewModel : ViewModel() {
     private fun enrichVideoMetadata(videoId: String, durationSec: Int) {
         val settings = _uiState.value.settings
         viewModelScope.launch {
+            launch {
+                val liveComments = YouTubeBackend.fetchComments(videoId)
+                if (liveComments.isNotEmpty()) {
+                    _uiState.update { state ->
+                        val localOwn = state.commentsByVideoId[videoId].orEmpty().filter { it.author == "You" }
+                        state.copy(
+                            commentsByVideoId = state.commentsByVideoId + (videoId to (localOwn + liveComments))
+                        )
+                    }
+                }
+            }
             val info = YouTubeBackend.fetchEnrichment(
                 videoId = videoId,
                 durationSec = durationSec,

@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.velotube.model.Channel
 import com.velotube.model.SponsorSegment
 import com.velotube.model.Video
+import com.velotube.model.VideoComment
 import com.velotube.model.formatCount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -399,4 +400,107 @@ object YouTubeBackend {
             }
         }.getOrDefault("Recent" to false)
     }
+
+    suspend fun fetchComments(videoId: String): List<VideoComment> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ctx = JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20250101.00.00")
+                    put("hl", "en")
+                    put("gl", "US")
+                })
+            }
+            val firstBody = JSONObject().apply {
+                put("context", ctx)
+                put("videoId", videoId)
+            }.toString()
+            val firstJson = postInnerTube("https://www.youtube.com/youtubei/v1/next", firstBody)
+                ?: return@runCatching emptyList()
+
+            val token = findCommentsContinuationToken(firstJson) ?: return@runCatching emptyList()
+            val nextBody = JSONObject().apply {
+                put("context", ctx)
+                put("continuation", token)
+            }.toString()
+            val nextJson = postInnerTube("https://www.youtube.com/youtubei/v1/next", nextBody)
+                ?: return@runCatching emptyList()
+
+            val results = mutableListOf<VideoComment>()
+            fun walk(node: Any?) {
+                if (results.size >= 25) return
+                when (node) {
+                    is JSONObject -> {
+                        if (node.has("commentEntityPayload")) {
+                            val p = node.optJSONObject("commentEntityPayload")
+                            val author = p?.optJSONObject("author")?.optString("displayName").orEmpty()
+                            val props = p?.optJSONObject("properties")
+                            val text = props?.optJSONObject("content")?.optString("content").orEmpty()
+                            val age = props?.optString("publishedTime").orEmpty().ifBlank { "Recent" }
+                            val cid = props?.optString("commentId").orEmpty().ifBlank { "c_${results.size}" }
+                            if (author.isNotBlank() && text.isNotBlank()) {
+                                results += VideoComment(id = cid, author = author, age = age, text = text)
+                            }
+                        } else {
+                            val keys = node.keys()
+                            while (keys.hasNext()) walk(node.opt(keys.next()))
+                        }
+                    }
+                    is JSONArray -> {
+                        for (i in 0 until node.length()) walk(node.opt(i))
+                    }
+                }
+            }
+            walk(nextJson)
+            results
+        }.getOrDefault(emptyList())
+    }
+
+    private fun postInnerTube(url: String, payload: String): JSONObject? {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 7_000
+            readTimeout = 7_000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15)")
+        }
+        return try {
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode != 200) null
+            else JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun findCommentsContinuationToken(root: JSONObject): String? {
+        fun walk(node: Any?, inCommentsSection: Boolean): String? {
+            when (node) {
+                is JSONObject -> {
+                    val isComments = inCommentsSection ||
+                        node.optString("sectionIdentifier") == "comment-item-section"
+                    if (isComments && node.has("continuationCommand")) {
+                        val cmd = node.optJSONObject("continuationCommand")
+                        val tok = cmd?.optString("token").orEmpty()
+                        if (tok.isNotBlank()) return tok
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val found = walk(node.opt(keys.next()), isComments)
+                        if (found != null) return found
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        val found = walk(node.opt(i), inCommentsSection)
+                        if (found != null) return found
+                    }
+                }
+            }
+            return null
+        }
+        return walk(root, false)
+    }
+
 }

@@ -268,15 +268,11 @@ private fun RouteScaffold(
             transitionSpec = {
                 when {
                     targetState is VeloTubeRoute.Watch -> {
-                        (slideInVertically(spatialIntSpec) { it / 6 } +
-                            scaleIn(initialScale = 0.95f, animationSpec = defaultFloatSpec) +
-                            fadeIn(effectsSpec)) togetherWith fadeOut(effectsSpec)
+                        (slideInVertically(spatialIntSpec) { it / 5 } + fadeIn(effectsSpec)) togetherWith fadeOut(effectsSpec)
                     }
                     initialState is VeloTubeRoute.Watch -> {
                         fadeIn(effectsSpec) togetherWith
-                            (slideOutVertically(spatialIntSpec) { it / 6 } +
-                                scaleOut(targetScale = 0.95f, animationSpec = fastFloatSpec) +
-                                fadeOut(effectsSpec))
+                            (slideOutVertically(spatialIntSpec) { it / 5 } + fadeOut(effectsSpec))
                     }
                     targetState is VeloTubeRoute.ChannelDetail || targetState is VeloTubeRoute.Settings -> {
                         (slideInHorizontally(spatialIntSpec) { it / 4 } + fadeIn(effectsSpec)) togetherWith
