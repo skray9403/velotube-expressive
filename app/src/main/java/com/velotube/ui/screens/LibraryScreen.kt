@@ -246,6 +246,8 @@ fun LibraryScreen(
         }
     }
 
+    }
+
     selectedBucket?.let { bucket ->
         ModalBottomSheet(onDismissRequest = { selectedBucket = null }) {
             Column(
