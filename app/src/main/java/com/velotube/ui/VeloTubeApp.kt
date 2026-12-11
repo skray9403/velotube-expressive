@@ -182,6 +182,18 @@ fun VeloTubeApp(
                 onShareVideo = onCopyLink,
                 onAddComment = viewModel::addComment,
                 onOpenVideo = viewModel::openVideo,
+                onPlayNext = viewModel::playNextVideo,
+                onSelectQuality = viewModel::selectQuality,
+                onSelectAudioTrack = viewModel::selectAudioTrack,
+                onSelectCaption = viewModel::selectCaption,
+                onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
+                onToggleAutoplay = viewModel::toggleAutoplay,
+                onToggleLoopVideo = viewModel::toggleLoopVideo,
+                onToggleAmbientMode = viewModel::toggleAmbientMode,
+                onToggleStableVolume = viewModel::toggleStableVolume,
+                onSetSleepTimer = viewModel::setSleepTimer,
+                onToggleStatsForNerds = viewModel::toggleStatsForNerds,
+                onOpenAppSettings = { viewModel.navigateTo(VeloTubeRoute.Settings) },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -340,8 +352,10 @@ private fun RouteScaffold(
                 is VeloTubeRoute.Settings -> {
                     SettingsScreen(
                         settings = state.settings,
+                        isYouTubePremiumSignedIn = state.isYouTubePremiumSignedIn,
                         bottomPadding = innerPadding,
                         onUpdateSettings = viewModel::updateSettings,
+                        onSetPremiumCookies = viewModel::setYouTubePremiumCookies,
                         modifier = contentModifier
                     )
                 }

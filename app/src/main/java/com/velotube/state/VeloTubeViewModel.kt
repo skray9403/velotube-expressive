@@ -2,6 +2,7 @@ package com.velotube.state
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.velotube.data.NewPipeEngine
 import com.velotube.data.YouTubeBackend
 import com.velotube.model.FeedFilter
 import com.velotube.model.SampleData
@@ -110,7 +111,7 @@ class VeloTubeViewModel : ViewModel() {
 
     fun openVideo(videoId: String) {
         val stateNow = _uiState.value
-        val alreadyActive = stateNow.activeVideoId == videoId && stateNow.activeStream?.videoId == videoId
+        val alreadyActive = stateNow.activeVideoId == videoId && stateNow.extractedPlayback?.videoId == videoId
         val targetVideo = stateNow.videos.firstOrNull { it.id == videoId }
             ?: stateNow.remoteSearchResults.firstOrNull { it.id == videoId }
 
@@ -127,7 +128,10 @@ class VeloTubeViewModel : ViewModel() {
                 isPlaying = true,
                 isLoadingStream = if (alreadyActive) false else (targetVideo?.isRealYouTube == true),
                 streamError = null,
-                activeStream = if (alreadyActive) state.activeStream else null,
+                extractedPlayback = if (alreadyActive) state.extractedPlayback else null,
+                selectedQualityId = if (alreadyActive) state.selectedQualityId else null,
+                selectedAudioTrackId = if (alreadyActive) state.selectedAudioTrackId else null,
+                selectedCaptionId = if (alreadyActive) state.selectedCaptionId else null,
                 contextMenuVideoId = null,
                 isFullscreen = false
             )
@@ -138,24 +142,27 @@ class VeloTubeViewModel : ViewModel() {
             if (!alreadyActive) {
                 streamJob?.cancel()
                 streamJob = viewModelScope.launch {
-                    val resolved = YouTubeBackend.resolveStream(targetVideo.id)
+                    val extracted = NewPipeEngine.extractPlayback(targetVideo.id)
                     _uiState.update { state ->
                         if (state.activeVideoId != targetVideo.id) return@update state
-                        val updatedVideos = if (resolved != null) {
+                        val badge = extracted?.defaultQuality?.label
+                            ?: if (extracted?.hlsUrl != null) "Auto HLS" else null
+                        val updatedVideos = if (extracted != null) {
                             state.videos.map { v ->
                                 if (v.id == targetVideo.id) {
                                     v.copy(
-                                        durationSec = if (resolved.durationSec > 0) resolved.durationSec else v.durationSec,
-                                        qualityBadge = resolved.qualityLabel
+                                        durationSec = if (extracted.durationSec > 0) extracted.durationSec else v.durationSec,
+                                        qualityBadge = badge ?: v.qualityBadge
                                     )
                                 } else v
                             }
                         } else state.videos
                         state.copy(
                             videos = updatedVideos,
-                            activeStream = resolved,
+                            extractedPlayback = extracted,
+                            selectedAudioTrackId = extracted?.defaultAudio?.id,
                             isLoadingStream = false,
-                            streamError = if (resolved == null) "Couldn't load stream. Tap to retry." else null
+                            streamError = if (extracted == null) "Couldn't load stream. Tap to retry." else null
                         )
                     }
                 }
@@ -163,6 +170,103 @@ class VeloTubeViewModel : ViewModel() {
             enrichVideoMetadata(targetVideo.id, targetVideo.durationSec)
         } else {
             ensurePlaybackLoop()
+        }
+    }
+
+    fun playNextVideo() {
+        val state = _uiState.value
+        val activeId = state.activeVideoId ?: return
+        val next = state.visibleVideos.firstOrNull { it.id != activeId } ?: return
+        openVideo(next.id)
+    }
+
+    fun selectQuality(qualityId: String?) {
+        _uiState.update { state ->
+            val label = if (qualityId == null) {
+                "Auto"
+            } else {
+                state.extractedPlayback?.videoQualities?.firstOrNull { it.id == qualityId }?.label ?: "Auto"
+            }
+            state.copy(selectedQualityId = qualityId).also {
+                emitMessage("Quality: $label")
+            }
+        }
+    }
+
+    fun selectAudioTrack(audioTrackId: String?) {
+        _uiState.update { state ->
+            val label = state.extractedPlayback?.audioTracks?.firstOrNull { it.id == audioTrackId }?.label ?: "Default"
+            emitMessage("Audio: $label")
+            state.copy(selectedAudioTrackId = audioTrackId)
+        }
+    }
+
+    fun selectCaption(captionId: String?) {
+        _uiState.update { state ->
+            val label = if (captionId == null) {
+                "Off"
+            } else {
+                state.extractedPlayback?.captions?.firstOrNull { it.id == captionId }?.label ?: "On"
+            }
+            emitMessage("Captions: $label")
+            state.copy(
+                selectedCaptionId = captionId,
+                captionsEnabled = captionId != null
+            )
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 3.0f)
+        _uiState.update { it.copy(playbackSpeed = clamped) }
+        val label = if (clamped == 1.0f) "Normal (1x)" else "${clamped}x"
+        emitMessage("Playback speed: $label")
+    }
+
+    fun toggleAutoplay() {
+        val next = !_uiState.value.autoplayEnabled
+        _uiState.update { it.copy(autoplayEnabled = next) }
+        emitMessage(if (next) "Autoplay is on" else "Autoplay is off")
+    }
+
+    fun toggleLoopVideo() {
+        val next = !_uiState.value.loopVideo
+        _uiState.update { it.copy(loopVideo = next) }
+        emitMessage(if (next) "Loop video on" else "Loop video off")
+    }
+
+    fun toggleAmbientMode() {
+        val next = !_uiState.value.ambientMode
+        _uiState.update { it.copy(ambientMode = next) }
+    }
+
+    fun toggleStableVolume() {
+        val next = !_uiState.value.stableVolume
+        _uiState.update { it.copy(stableVolume = next) }
+        emitMessage(if (next) "Stable volume on" else "Stable volume off")
+    }
+
+    fun setSleepTimer(minutes: Int?) {
+        _uiState.update { it.copy(sleepTimerMinutes = minutes) }
+        emitMessage(if (minutes == null) "Sleep timer off" else "Sleep timer set for $minutes min")
+    }
+
+    fun toggleStatsForNerds() {
+        _uiState.update { it.copy(statsForNerds = !it.statsForNerds) }
+    }
+
+    fun setYouTubePremiumCookies(cookies: String?) {
+        NewPipeEngine.setYouTubeCookies(cookies)
+        val signedIn = NewPipeEngine.isSignedInWithPremiumCookies
+        _uiState.update { it.copy(isYouTubePremiumSignedIn = signedIn) }
+        emitMessage(
+            if (signedIn) "YouTube Premium session active — 1080p Enhanced bitrate enabled"
+            else "Signed out of YouTube session"
+        )
+        val activeId = _uiState.value.activeVideoId
+        if (activeId != null) {
+            _uiState.update { it.copy(extractedPlayback = null) }
+            openVideo(activeId)
         }
     }
 
@@ -182,7 +286,7 @@ class VeloTubeViewModel : ViewModel() {
 
     fun retryActiveStream() {
         val id = _uiState.value.activeVideoId ?: return
-        _uiState.update { it.copy(activeStream = null) }
+        _uiState.update { it.copy(extractedPlayback = null) }
         openVideo(id)
     }
 
@@ -257,7 +361,10 @@ class VeloTubeViewModel : ViewModel() {
             state.copy(
                 activeVideoId = null,
                 isPlayerExpanded = false,
-                activeStream = null,
+                extractedPlayback = null,
+                selectedQualityId = null,
+                selectedAudioTrackId = null,
+                selectedCaptionId = null,
                 isLoadingStream = false,
                 streamError = null,
                 isPlaying = false,
@@ -267,7 +374,16 @@ class VeloTubeViewModel : ViewModel() {
     }
 
     fun toggleCaptions() {
-        _uiState.update { it.copy(captionsEnabled = !it.captionsEnabled) }
+        _uiState.update { state ->
+            val next = !state.captionsEnabled
+            val autoId = if (next) {
+                state.selectedCaptionId ?: state.extractedPlayback?.captions?.firstOrNull()?.id
+            } else null
+            state.copy(
+                captionsEnabled = next,
+                selectedCaptionId = autoId
+            )
+        }
     }
 
     fun setFullscreen(enabled: Boolean) {
@@ -438,11 +554,11 @@ class VeloTubeViewModel : ViewModel() {
     }
 
     fun notifyLinkCopied() {
-        emitMessage("Link copied")
+        emitMessage("Link copied to clipboard")
     }
 
     fun notifyCastPrompt() {
-        emitMessage("Searching for Cast devices")
+        emitMessage("Searching for nearby Cast devices...")
     }
 
     private fun ensurePlaybackLoop() {
@@ -455,7 +571,7 @@ class VeloTubeViewModel : ViewModel() {
                 if (!state.isPlaying || video.isRealYouTube) break
 
                 val current = _playbackProgress.value[video.id] ?: 0f
-                val step = 1f / video.durationSec.toFloat()
+                val step = (1f / video.durationSec.toFloat()) * state.playbackSpeed
                 var next = current + step
 
                 val segment = video.sponsorSegment
@@ -469,9 +585,16 @@ class VeloTubeViewModel : ViewModel() {
                 }
 
                 if (next >= 1f) {
-                    _playbackProgress.update { it + (video.id to 1f) }
-                    _uiState.update { it.copy(isPlaying = false) }
-                    break
+                    if (state.loopVideo) {
+                        _playbackProgress.update { it + (video.id to 0f) }
+                    } else {
+                        _playbackProgress.update { it + (video.id to 1f) }
+                        _uiState.update { it.copy(isPlaying = false) }
+                        if (state.autoplayEnabled) {
+                            playNextVideo()
+                        }
+                        break
+                    }
                 } else {
                     _playbackProgress.update { it + (video.id to next) }
                 }

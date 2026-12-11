@@ -2,7 +2,7 @@ package com.velotube.model
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
-import com.velotube.data.ResolvedStream
+import com.velotube.data.ExtractedPlayback
 
 @Immutable
 data class Channel(
@@ -121,7 +121,18 @@ data class VeloTubeUiState(
     val isSearchingRemote: Boolean = false,
     val activeVideoId: String? = null,
     val isPlayerExpanded: Boolean = false,
-    val activeStream: ResolvedStream? = null,
+    val extractedPlayback: ExtractedPlayback? = null,
+    val selectedQualityId: String? = null,
+    val selectedAudioTrackId: String? = null,
+    val selectedCaptionId: String? = null,
+    val playbackSpeed: Float = 1.0f,
+    val autoplayEnabled: Boolean = true,
+    val loopVideo: Boolean = false,
+    val ambientMode: Boolean = true,
+    val stableVolume: Boolean = true,
+    val sleepTimerMinutes: Int? = null,
+    val statsForNerds: Boolean = false,
+    val isYouTubePremiumSignedIn: Boolean = false,
     val isLoadingStream: Boolean = false,
     val streamError: String? = null,
     val isPlaying: Boolean = false,

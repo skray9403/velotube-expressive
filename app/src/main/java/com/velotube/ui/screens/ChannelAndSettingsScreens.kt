@@ -24,6 +24,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.velotube.model.VeloTubeSettings
 import com.velotube.model.VeloTubeUiState
 import com.velotube.ui.components.ChannelAvatar
@@ -128,10 +143,14 @@ private enum class SegmentPosition { TOP, MIDDLE, BOTTOM, SINGLE }
 @Composable
 fun SettingsScreen(
     settings: VeloTubeSettings,
+    isYouTubePremiumSignedIn: Boolean,
     bottomPadding: PaddingValues,
     onUpdateSettings: ((VeloTubeSettings) -> VeloTubeSettings) -> Unit,
+    onSetPremiumCookies: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showPremiumWebView by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -142,29 +161,70 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        item(key = "account_card") {
+        item(key = "premium_card") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                color = if (isYouTubePremiumSignedIn) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(16.dp)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(18.dp)
                 ) {
-                    ProfileAvatarBadge(initials = "SR", onClick = null)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Google Account",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "Signed in · Syncing",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        ProfileAvatarBadge(initials = "YT", onClick = null)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "YouTube Premium · Enhanced bitrate",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (isYouTubePremiumSignedIn) {
+                                    "Signed in locally · 1080p Premium streams unlocked"
+                                } else {
+                                    "Sign in locally on-device to unlock 1080p Premium (Enhanced bitrate)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isYouTubePremiumSignedIn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (isYouTubePremiumSignedIn) {
+                            OutlinedButton(
+                                onClick = {
+                                    CookieManager.getInstance().removeAllCookies(null)
+                                    CookieManager.getInstance().flush()
+                                    onSetPremiumCookies(null)
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text("Sign out")
+                            }
+                        } else {
+                            Button(
+                                onClick = { showPremiumWebView = true },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text("Sign in with YouTube")
+                            }
+                        }
                     }
                 }
             }
@@ -226,6 +286,82 @@ fun SettingsScreen(
                     },
                     position = SegmentPosition.BOTTOM
                 )
+            }
+        }
+    }
+
+    if (showPremiumWebView) {
+        Dialog(
+            onDismissRequest = { showPremiumWebView = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "Sign in to YouTube",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = { showPremiumWebView = false }) {
+                                Text("Cancel")
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    val cookies = CookieManager.getInstance()
+                                        .getCookie("https://www.youtube.com")
+                                    onSetPremiumCookies(cookies)
+                                    showPremiumWebView = false
+                                }
+                            ) {
+                                Text("Done")
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(520.dp)
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            super.onPageFinished(view, url)
+                                            val cookies = CookieManager.getInstance()
+                                                .getCookie("https://www.youtube.com")
+                                            if (!cookies.isNullOrBlank() &&
+                                                (cookies.contains("SAPISID=") || cookies.contains("__Secure-3PAPISID="))
+                                            ) {
+                                                onSetPremiumCookies(cookies)
+                                                showPremiumWebView = false
+                                            }
+                                        }
+                                    }
+                                    loadUrl("https://m.youtube.com/")
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             }
         }
     }
