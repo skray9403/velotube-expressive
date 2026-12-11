@@ -1,5 +1,6 @@
 package com.velotube.ui.screens
 
+import android.util.Log
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.annotation.OptIn
@@ -91,7 +92,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.common.PlaybackException
+import com.velotube.data.ChunkedYouTubeDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -160,6 +162,10 @@ fun PersistentYouTubePlayerOverlay(
             }
             override fun onRenderedFirstFrame() {
                 hasRenderedFirstFrame = true
+                Log.i("VeloTubePlayer", "FIRST_FRAME_RENDERED videoId=${video.id} dur=${exoPlayer.duration}")
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                Log.e("VeloTubePlayer", "PLAYER_ERROR: ${error.errorCodeName} ${error.message}", error)
             }
         }
         exoPlayer.addListener(listener)
@@ -174,9 +180,7 @@ fun PersistentYouTubePlayerOverlay(
     LaunchedEffect(stream?.videoId, stream?.videoUrl) {
         if (stream != null) {
             hasRenderedFirstFrame = false
-            val dataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(stream.userAgent)
-                .setAllowCrossProtocolRedirects(true)
+            val dataSourceFactory = ChunkedYouTubeDataSource.Factory(stream.userAgent)
             val progressiveFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
             val videoSource = progressiveFactory.createMediaSource(MediaItem.fromUri(stream.videoUrl))
             val mediaSource = if (stream.audioUrl != null) {
