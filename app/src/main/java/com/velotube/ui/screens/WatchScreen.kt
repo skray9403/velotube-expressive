@@ -259,6 +259,7 @@ fun PersistentYouTubePlayerOverlay(
             .build()
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -278,6 +279,7 @@ fun PersistentYouTubePlayerOverlay(
     var videoAspectRatio by remember(video.id) { mutableFloatStateOf(16f / 9f) }
     var videoWidthPx by remember(video.id) { mutableIntStateOf(0) }
     var videoHeightPx by remember(video.id) { mutableIntStateOf(0) }
+    var videoFps by remember(video.id) { mutableFloatStateOf(0f) }
     var fillFullscreen by remember { mutableStateOf(false) }
     var isScreenLocked by remember { mutableStateOf(false) }
     var showUnlockHint by remember { mutableStateOf(false) }
@@ -339,9 +341,11 @@ fun PersistentYouTubePlayerOverlay(
                     videoWidthPx = videoSize.width
                     videoHeightPx = videoSize.height
                     val ar = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                    val fps = exoPlayer.videoFormat?.frameRate?.takeIf { it > 0f } ?: 0f
+                    if (fps > 0f) videoFps = fps
                     if (ar in 0.4f..3.2f) {
                         videoAspectRatio = ar
-                        Log.i(PLAYER_TAG, "VIDEO_SIZE ${videoSize.width}x${videoSize.height} ar=$ar")
+                        Log.i(PLAYER_TAG, "VIDEO_SIZE ${videoSize.width}x${videoSize.height} ar=$ar fps=$fps")
                     }
                 }
             }
@@ -492,6 +496,28 @@ fun PersistentYouTubePlayerOverlay(
                 if (tickCount % 8 == 0 && exoPlayer.isPlaying) {
                     Log.i(PLAYER_TAG, "PLAYBACK_TICK pos=${pos}ms dur=${dur}ms playing=${exoPlayer.isPlaying}")
                 }
+            }
+        }
+    }
+
+    // Judder-free 24fps/30fps/60fps cadence: prefer 120Hz integer multiple during 24fps cinema playback
+    DisposableEffect(activity, videoFps, state.isPlaying) {
+        val window = activity?.window
+        if (window != null) {
+            val lp = window.attributes
+            val wants120ForCinema = state.isPlaying && videoFps in 23.0f..25.5f
+            val targetHz = if (wants120ForCinema) 120f else 0f
+            if (lp.preferredRefreshRate != targetHz) {
+                lp.preferredRefreshRate = targetHz
+                window.attributes = lp
+                Log.i(PLAYER_TAG, "CADENCE_SYNC videoFps=$videoFps preferredRefreshRate=$targetHz")
+            }
+        }
+        onDispose {
+            if (window != null && window.attributes.preferredRefreshRate != 0f) {
+                val lp = window.attributes
+                lp.preferredRefreshRate = 0f
+                window.attributes = lp
             }
         }
     }
@@ -1104,7 +1130,7 @@ fun PersistentYouTubePlayerOverlay(
                                 color = Color.White
                             )
                             Text(
-                                text = "Video: ${videoWidthPx}x${videoHeightPx} (AR ${"%.2f".format(videoAspectRatio)}) · ${selectedQ?.codec ?: "HLS"}",
+                                text = "Video: ${videoWidthPx}x${videoHeightPx}${if (videoFps > 0f) " @ ${videoFps.roundToInt()}fps" else ""} (AR ${"%.2f".format(videoAspectRatio)}) · ${selectedQ?.codec ?: "HLS"}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                 color = Color(0xFF93C5FD)
                             )
