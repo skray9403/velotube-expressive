@@ -1,6 +1,15 @@
 package com.velotube.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -114,7 +123,7 @@ fun VeloTubeTopBar(
             actionIconContentColor = MaterialTheme.colorScheme.onSurface
         ),
         navigationIcon = {
-            if (route !is VeloTubeRoute.Home) {
+            if (route is VeloTubeRoute.ChannelDetail || route is VeloTubeRoute.Settings) {
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -199,26 +208,21 @@ fun VeloTubeTopBar(
                         label = lastSyncedLabel,
                         onClick = onSyncClick
                     )
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(onClick = onOpenLibrary) {
-                        Icon(
-                            imageVector = Icons.Rounded.VideoLibrary,
-                            contentDescription = "Open library"
-                        )
-                    }
+                    Spacer(Modifier.width(8.dp))
                     ProfileAvatarBadge(
                         initials = "SR",
                         onClick = onOpenSettings,
                         modifier = Modifier.padding(end = 12.dp)
                     )
                 }
-                is VeloTubeRoute.Library, is VeloTubeRoute.ChannelDetail -> {
+                is VeloTubeRoute.Library -> {
                     ProfileAvatarBadge(
                         initials = "SR",
                         onClick = onOpenSettings,
                         modifier = Modifier.padding(end = 12.dp)
                     )
                 }
+                is VeloTubeRoute.ChannelDetail -> Unit
                 is VeloTubeRoute.Watch -> {
                     IconButton(onClick = onToggleCaptions) {
                         Icon(
@@ -306,7 +310,7 @@ fun SyncStatusPill(
 @Composable
 fun ProfileAvatarBadge(
     initials: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val extendedColors = LocalVeloTubeColors.current
@@ -316,8 +320,15 @@ fun ProfileAvatarBadge(
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Open settings" },
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(role = Role.Button, onClick = onClick)
+                        .semantics { contentDescription = "Open settings" }
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -343,6 +354,12 @@ private fun SearchPillField(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = CircleShape,
@@ -380,7 +397,9 @@ private fun SearchPillField(
                         color = MaterialTheme.colorScheme.onSurface
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
                 )
             }
             if (query.isNotEmpty()) {
@@ -414,12 +433,13 @@ fun ChannelAvatar(
             .border(1.dp, channel.accentColor.copy(alpha = 0.55f), CircleShape)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(role = Role.Button, onClick = onClick)
+                    Modifier
+                        .clickable(role = Role.Button, onClick = onClick)
+                        .semantics { contentDescription = "Open ${channel.name}" }
                 } else {
                     Modifier
                 }
-            )
-            .semantics { contentDescription = "Open ${channel.name}" },
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -610,7 +630,7 @@ fun SubscriptionVideoCard(
     progress: Float,
     showSponsorBadge: Boolean,
     onVideoClick: () -> Unit,
-    onChannelClick: () -> Unit,
+    onChannelClick: (() -> Unit)? = null,
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -815,6 +835,7 @@ fun LayeredVideoContextMenu(
     onDismiss: () -> Unit,
     onToggleWatchLater: () -> Unit,
     onTogglePlaylist: (String) -> Unit,
+    showGoToChannel: Boolean = true,
     onGoToChannel: () -> Unit,
     onCopyLink: () -> Unit,
     onNotInterested: () -> Unit
@@ -963,14 +984,16 @@ fun LayeredVideoContextMenu(
                                 trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 onClick = { showPlaylistsSubmenu = !showPlaylistsSubmenu }
                             )
-                            ContextMenuRow(
-                                icon = Icons.Rounded.Person,
-                                label = "Go to channel",
-                                onClick = {
-                                    onDismiss()
-                                    onGoToChannel()
-                                }
-                            )
+                            if (showGoToChannel) {
+                                ContextMenuRow(
+                                    icon = Icons.Rounded.Person,
+                                    label = "Go to channel",
+                                    onClick = {
+                                        onDismiss()
+                                        onGoToChannel()
+                                    }
+                                )
+                            }
                             ContextMenuRow(
                                 icon = Icons.Rounded.ContentCopy,
                                 label = "Copy link",
@@ -1073,5 +1096,121 @@ fun ExpressiveTogglePill(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
             content = content
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun VeloTubeBottomChrome(
+    currentRoute: VeloTubeRoute,
+    showMiniPlayer: Boolean,
+    activeVideo: Video?,
+    activeChannel: Channel?,
+    progress: Float,
+    isPlaying: Boolean,
+    onSelectTab: (VeloTubeRoute) -> Unit,
+    onOpenWatch: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onDismissMiniPlayer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extendedColors = LocalVeloTubeColors.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        AnimatedVisibility(
+            visible = showMiniPlayer && activeVideo != null && activeChannel != null,
+            enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+            exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
+        ) {
+            if (activeVideo != null && activeChannel != null) {
+                Surface(
+                    onClick = onOpenWatch,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                        ) {
+                            VideoThumbnailArtwork(
+                                video = activeVideo,
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeVideo.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = activeChannel.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = onTogglePlayPause) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play"
+                                )
+                            }
+                            IconButton(onClick = onDismissMiniPlayer) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close mini-player"
+                                )
+                            }
+                        }
+                        LinearWavyProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            amplitude = { 0f },
+                            color = extendedColors.brandRed,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 0.dp
+        ) {
+            NavigationBarItem(
+                selected = currentRoute is VeloTubeRoute.Home,
+                onClick = { onSelectTab(VeloTubeRoute.Home) },
+                icon = { Icon(Icons.Rounded.Subscriptions, contentDescription = null) },
+                label = { Text("Subscriptions") }
+            )
+            NavigationBarItem(
+                selected = currentRoute is VeloTubeRoute.Library,
+                onClick = { onSelectTab(VeloTubeRoute.Library) },
+                icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = null) },
+                label = { Text("Library") }
+            )
+            NavigationBarItem(
+                selected = currentRoute is VeloTubeRoute.Search,
+                onClick = { onSelectTab(VeloTubeRoute.Search) },
+                icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                label = { Text("Search") }
+            )
+        }
     }
 }

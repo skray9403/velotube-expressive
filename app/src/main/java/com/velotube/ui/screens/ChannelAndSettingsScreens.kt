@@ -7,24 +7,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import com.velotube.ui.components.ExpressiveTogglePill
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.velotube.model.VeloTubeSettings
 import com.velotube.model.VeloTubeUiState
 import com.velotube.ui.components.ChannelAvatar
+import com.velotube.ui.components.ExpressiveTogglePill
 import com.velotube.ui.components.ProfileAvatarBadge
 import com.velotube.ui.components.SubscriptionVideoCard
 
@@ -47,7 +50,7 @@ fun ChannelScreen(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             top = 8.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 96.dp
+            bottom = bottomPadding.calculateBottomPadding() + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -65,7 +68,7 @@ fun ChannelScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.padding(16.dp)
                 ) {
-                    ChannelAvatar(channel = channel, size = 54.dp)
+                    ChannelAvatar(channel = channel, size = 54.dp, onClick = null)
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -112,13 +115,15 @@ fun ChannelScreen(
                 progress = state.progressFor(video.id),
                 showSponsorBadge = state.settings.sponsorBlockAutoSkip,
                 onVideoClick = { onOpenVideo(video.id) },
-                onChannelClick = {},
+                onChannelClick = null,
                 onMenuClick = { onOpenVideoMenu(video.id) },
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
     }
 }
+
+private enum class SegmentPosition { TOP, MIDDLE, BOTTOM, SINGLE }
 
 @Composable
 fun SettingsScreen(
@@ -139,7 +144,7 @@ fun SettingsScreen(
     ) {
         item(key = "account_card") {
             Surface(
-                shape = MaterialTheme.shapes.large,
+                shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
@@ -149,14 +154,14 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.padding(16.dp)
                 ) {
-                    ProfileAvatarBadge(initials = "SR", onClick = {})
+                    ProfileAvatarBadge(initials = "SR", onClick = null)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Google Account",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "InnerTube OAuth active",
+                            text = "Signed in · Syncing",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.tertiary
                         )
@@ -166,60 +171,60 @@ fun SettingsScreen(
         }
 
         item(key = "account_playback_group") {
-            SettingsGroupCard(title = "Account & playback") {
-                SettingToggleRow(
-                    title = "Live subscription sync",
+            SettingsGroupSection(title = "Account & playback") {
+                SegmentedToggleRow(
+                    title = "Sync subscriptions automatically",
                     checked = settings.liveSubscriptionSync,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(liveSubscriptionSync = checked) }
-                    }
+                    },
+                    position = SegmentPosition.TOP
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingToggleRow(
-                    title = "Watch history sync",
+                SegmentedToggleRow(
+                    title = "Sync watch history",
                     checked = settings.watchHistorySync,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(watchHistorySync = checked) }
-                    }
+                    },
+                    position = SegmentPosition.MIDDLE
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingToggleRow(
-                    title = "SponsorBlock auto-skip",
-                    supportingText = "Skips sponsor segments automatically",
+                SegmentedToggleRow(
+                    title = "Auto-skip sponsors",
                     checked = settings.sponsorBlockAutoSkip,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(sponsorBlockAutoSkip = checked) }
-                    }
+                    },
+                    position = SegmentPosition.MIDDLE
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingToggleRow(
-                    title = "Return YouTube Dislike",
-                    supportingText = "Shows community dislike counts",
+                SegmentedToggleRow(
+                    title = "Show dislike counts",
                     checked = settings.returnYouTubeDislike,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(returnYouTubeDislike = checked) }
-                    }
+                    },
+                    position = SegmentPosition.BOTTOM
                 )
             }
         }
 
-        item(key = "engine_group") {
-            SettingsGroupCard(title = "Engine & performance") {
-                SettingToggleRow(
-                    title = "120 Hz pausable composition",
+        item(key = "performance_group") {
+            SettingsGroupSection(title = "Performance") {
+                SegmentedToggleRow(
+                    title = "Smooth 120 Hz scrolling",
                     checked = settings.pausableComposition120Hz,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(pausableComposition120Hz = checked) }
-                    }
+                    },
+                    position = SegmentPosition.TOP
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingToggleRow(
-                    title = "HTTP/3 Cronet pre-warming",
-                    supportingText = "Pre-connects streams for faster start",
+                SegmentedToggleRow(
+                    title = "Faster video startup",
+                    supportingText = "Preload connections before playback",
                     checked = settings.http3CronetPrewarm,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(http3CronetPrewarm = checked) }
-                    }
+                    },
+                    position = SegmentPosition.BOTTOM
                 )
             }
         }
@@ -227,7 +232,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsGroupCard(
+private fun SettingsGroupSection(
     title: String,
     content: @Composable () -> Unit
 ) {
@@ -236,52 +241,67 @@ private fun SettingsGroupCard(
             text = title,
             style = MaterialTheme.typography.titleMedium
         )
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                content()
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            content()
         }
     }
 }
 
 @Composable
-private fun SettingToggleRow(
+private fun SegmentedToggleRow(
     title: String,
     supportingText: String? = null,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    position: SegmentPosition
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val shape = when (position) {
+        SegmentPosition.TOP -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+        SegmentPosition.MIDDLE -> RoundedCornerShape(4.dp)
+        SegmentPosition.BOTTOM -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+        SegmentPosition.SINGLE -> RoundedCornerShape(24.dp)
+    }
+
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 14.dp)
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge
+            .clip(shape)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
             )
-            if (supportingText != null) {
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = supportingText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge
                 )
+                if (supportingText != null) {
+                    Text(
+                        text = supportingText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
+            Switch(
+                checked = checked,
+                onCheckedChange = null
+            )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
     }
 }

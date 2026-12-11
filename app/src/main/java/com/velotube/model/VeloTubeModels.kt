@@ -73,6 +73,12 @@ enum class FeedFilter(val label: String) {
     LONG_FORM("Long-form")
 }
 
+enum class SearchScope(val label: String) {
+    ALL("All"),
+    YOUTUBE("YouTube"),
+    LIBRARY("Library")
+}
+
 sealed interface VeloTubeRoute {
     data object Home : VeloTubeRoute
     data object Library : VeloTubeRoute
@@ -101,11 +107,13 @@ data class VeloTubeUiState(
     val progressByVideoId: Map<String, Float> = SampleData.videos.associate { it.id to it.initialProgress },
     val watchLaterIds: List<String> = listOf("v2", "v4"),
     val likedIds: Set<String> = setOf("v1"),
+    val dislikedIds: Set<String> = emptySet(),
     val subscribedChannelIds: Set<String> = SampleData.channels.map { it.id }.toSet(),
     val playlists: List<Playlist> = SampleData.playlists,
     val commentsByVideoId: Map<String, List<VideoComment>> = SampleData.comments,
     val activeFilter: FeedFilter = FeedFilter.ALL,
     val searchQuery: String = "",
+    val searchScope: SearchScope = SearchScope.ALL,
     val activeVideoId: String? = null,
     val isPlaying: Boolean = false,
     val captionsEnabled: Boolean = false,
@@ -133,7 +141,9 @@ data class VeloTubeUiState(
             currentRoute is VeloTubeRoute.ChannelDetail
 
     val showMiniPlayer: Boolean
-        get() = activeVideoId != null && currentRoute !is VeloTubeRoute.Watch
+        get() = activeVideoId != null &&
+            currentRoute !is VeloTubeRoute.Watch &&
+            currentRoute !is VeloTubeRoute.Settings
 
     fun channelFor(channelId: String): Channel =
         channels.firstOrNull { it.id == channelId } ?: channels.first()
@@ -157,10 +167,24 @@ data class VeloTubeUiState(
         }
     }
 
+    fun libraryVideoIds(): Set<String> = buildSet {
+        addAll(watchLaterIds)
+        addAll(likedIds)
+        playlists.forEach { addAll(it.videoIds) }
+        visibleVideos.filter { progressFor(it.id) > 0f }.forEach { add(it.id) }
+    }
+
     fun searchResults(): List<Video> {
+        val base = when (searchScope) {
+            SearchScope.ALL, SearchScope.YOUTUBE -> visibleVideos
+            SearchScope.LIBRARY -> {
+                val libIds = libraryVideoIds()
+                visibleVideos.filter { it.id in libIds }
+            }
+        }
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) return visibleVideos
-        return visibleVideos.filter { video ->
+        if (q.isEmpty()) return base
+        return base.filter { video ->
             val channel = channelFor(video.channelId)
             video.title.lowercase().contains(q) ||
                 channel.name.lowercase().contains(q) ||

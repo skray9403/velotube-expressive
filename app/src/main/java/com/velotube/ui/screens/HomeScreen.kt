@@ -43,7 +43,7 @@ fun HomeScreen(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             top = 8.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 96.dp
+            bottom = bottomPadding.calculateBottomPadding() + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {

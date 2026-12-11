@@ -3,26 +3,18 @@ package com.velotube.ui
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFloatingActionButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,8 +34,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.velotube.model.VeloTubeRoute
 import com.velotube.model.VeloTubeUiState
 import com.velotube.state.VeloTubeViewModel
-import com.velotube.ui.components.FloatingMiniPlayer
 import com.velotube.ui.components.LayeredVideoContextMenu
+import com.velotube.ui.components.VeloTubeBottomChrome
 import com.velotube.ui.components.VeloTubeTopBar
 import com.velotube.ui.screens.ChannelScreen
 import com.velotube.ui.screens.HomeScreen
@@ -90,12 +82,6 @@ fun VeloTubeApp(
     val previousRoute = state.previousRoute
     val showUnderlay = progress > 0.001f && previousRoute != null && !state.isFullscreen && state.contextMenuVideoId == null
 
-    val fabBottomLift by animateDpAsState(
-        targetValue = if (state.showMiniPlayer) 80.dp else 16.dp,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "searchFabLift"
-    )
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -116,7 +102,11 @@ fun VeloTubeApp(
                 RouteScaffold(
                     route = previousRoute,
                     state = state,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    onCopyLink = { videoId ->
+                        clipboardManager.setText(AnnotatedString("https://youtu.be/$videoId"))
+                        viewModel.notifyLinkCopied()
+                    }
                 )
             }
         }
@@ -140,52 +130,20 @@ fun VeloTubeApp(
             RouteScaffold(
                 route = state.currentRoute,
                 state = state,
-                viewModel = viewModel
+                viewModel = viewModel,
+                onCopyLink = { videoId ->
+                    clipboardManager.setText(AnnotatedString("https://youtu.be/$videoId"))
+                    viewModel.notifyLinkCopied()
+                }
             )
         }
-
-        MediumFloatingActionButton(
-            onClick = { viewModel.navigateTo(VeloTubeRoute.Search) },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = fabBottomLift)
-                .animateFloatingActionButton(
-                    visible = state.showSearchFab && !state.isFullscreen,
-                    alignment = Alignment.BottomEnd
-                )
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = "Search YouTube and library",
-                modifier = Modifier.size(28.dp)
-            )
-        }
-
-        FloatingMiniPlayer(
-            visible = state.showMiniPlayer,
-            video = state.activeVideo,
-            channel = state.activeVideo?.let { state.channelFor(it.channelId) },
-            isPlaying = state.isPlaying,
-            onOpenWatch = {
-                state.activeVideoId?.let { viewModel.openVideo(it) }
-            },
-            onTogglePlayPause = viewModel::togglePlayPause,
-            onDismiss = viewModel::dismissMiniPlayer,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 12.dp)
-        )
 
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (state.showMiniPlayer) 82.dp else 16.dp)
+                .padding(bottom = if (state.showMiniPlayer) 154.dp else 88.dp)
         )
 
         val menuVideo = state.contextMenuVideoId?.let { id ->
@@ -202,8 +160,9 @@ fun VeloTubeApp(
             onTogglePlaylist = { playlistId ->
                 menuVideo?.let { viewModel.toggleVideoInPlaylist(playlistId, it.id) }
             },
+            showGoToChannel = state.currentRoute !is VeloTubeRoute.ChannelDetail,
             onGoToChannel = {
-                menuVideo?.let { viewModel.navigateTo(VeloTubeRoute.ChannelDetail(it.channelId)) }
+                menuVideo?.let { viewModel.openChannel(it.channelId) }
             },
             onCopyLink = {
                 menuVideo?.let {
@@ -222,17 +181,19 @@ fun VeloTubeApp(
 private fun RouteScaffold(
     route: VeloTubeRoute,
     state: VeloTubeUiState,
-    viewModel: VeloTubeViewModel
+    viewModel: VeloTubeViewModel,
+    onCopyLink: (String) -> Unit
 ) {
     val channelTitle = (route as? VeloTubeRoute.ChannelDetail)?.let {
         state.channelFor(it.channelId).name
     }
+    val showBottomBar = route !is VeloTubeRoute.Watch && route !is VeloTubeRoute.Settings
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            if (!state.isFullscreen) {
+            if (!state.isFullscreen && route !is VeloTubeRoute.Watch) {
                 VeloTubeTopBar(
                     route = route,
                     isSyncing = state.isSyncing,
@@ -242,11 +203,30 @@ private fun RouteScaffold(
                     channelTitle = channelTitle,
                     onBack = { viewModel.navigateBack() },
                     onSyncClick = viewModel::triggerSync,
-                    onOpenLibrary = { viewModel.navigateTo(VeloTubeRoute.Library) },
+                    onOpenLibrary = { viewModel.selectTopLevelTab(VeloTubeRoute.Library) },
                     onOpenSettings = { viewModel.navigateTo(VeloTubeRoute.Settings) },
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onToggleCaptions = viewModel::toggleCaptions,
                     onCastClick = viewModel::notifyCastPrompt
+                )
+            }
+        },
+        bottomBar = {
+            if (showBottomBar && !state.isFullscreen) {
+                val activeVideo = state.activeVideo
+                VeloTubeBottomChrome(
+                    currentRoute = route,
+                    showMiniPlayer = state.showMiniPlayer,
+                    activeVideo = activeVideo,
+                    activeChannel = activeVideo?.let { state.channelFor(it.channelId) },
+                    progress = activeVideo?.let { state.progressFor(it.id) } ?: 0f,
+                    isPlaying = state.isPlaying,
+                    onSelectTab = viewModel::selectTopLevelTab,
+                    onOpenWatch = {
+                        state.activeVideoId?.let { viewModel.openVideo(it) }
+                    },
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    onDismissMiniPlayer = viewModel::dismissMiniPlayer
                 )
             }
         }
@@ -262,7 +242,7 @@ private fun RouteScaffold(
                     bottomPadding = innerPadding,
                     onSelectFilter = viewModel::setFeedFilter,
                     onOpenVideo = viewModel::openVideo,
-                    onOpenChannel = { viewModel.navigateTo(VeloTubeRoute.ChannelDetail(it)) },
+                    onOpenChannel = viewModel::openChannel,
                     onOpenVideoMenu = viewModel::openContextMenu,
                     modifier = contentModifier
                 )
@@ -272,7 +252,7 @@ private fun RouteScaffold(
                     state = state,
                     bottomPadding = innerPadding,
                     onSyncNow = viewModel::triggerSync,
-                    onOpenChannel = { viewModel.navigateTo(VeloTubeRoute.ChannelDetail(it)) },
+                    onOpenChannel = viewModel::openChannel,
                     onOpenVideo = viewModel::openVideo,
                     modifier = contentModifier
                 )
@@ -281,6 +261,7 @@ private fun RouteScaffold(
                 SearchScreen(
                     state = state,
                     bottomPadding = innerPadding,
+                    onSelectScope = viewModel::setSearchScope,
                     onOpenVideo = viewModel::openVideo,
                     onOpenVideoMenu = viewModel::openContextMenu,
                     modifier = contentModifier
@@ -291,18 +272,23 @@ private fun RouteScaffold(
                     videoId = route.videoId,
                     state = state,
                     bottomPadding = innerPadding,
+                    onMinimize = { viewModel.navigateBack() },
+                    onToggleCaptions = viewModel::toggleCaptions,
+                    onCastClick = viewModel::notifyCastPrompt,
                     onTogglePlayPause = viewModel::togglePlayPause,
                     onSeekBySeconds = viewModel::seekBySeconds,
                     onSeekToFraction = viewModel::seekToFraction,
                     onSetFullscreen = viewModel::setFullscreen,
-                    onOpenChannel = { viewModel.navigateTo(VeloTubeRoute.ChannelDetail(it)) },
+                    onOpenChannel = viewModel::openChannel,
                     onToggleSubscribe = viewModel::toggleSubscribe,
                     onToggleLike = viewModel::toggleLike,
+                    onToggleDislike = viewModel::toggleDislike,
                     onToggleWatchLater = viewModel::toggleWatchLater,
                     onOpenPlaylistMenu = viewModel::openContextMenu,
+                    onShareVideo = onCopyLink,
                     onAddComment = viewModel::addComment,
                     onOpenVideo = viewModel::openVideo,
-                    modifier = contentModifier
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             is VeloTubeRoute.ChannelDetail -> {

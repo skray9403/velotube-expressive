@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.velotube.model.SearchScope
 import com.velotube.model.VeloTubeUiState
 import com.velotube.ui.components.VideoThumbnailArtwork
 
@@ -33,31 +36,12 @@ import com.velotube.ui.components.VideoThumbnailArtwork
 fun SearchScreen(
     state: VeloTubeUiState,
     bottomPadding: PaddingValues,
+    onSelectScope: (SearchScope) -> Unit,
     onOpenVideo: (String) -> Unit,
     onOpenVideoMenu: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val results = state.searchResults()
-
-    if (results.isEmpty()) {
-        Column(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "No matching videos",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Try a different title, channel, or tag.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        return
-    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -65,55 +49,103 @@ fun SearchScreen(
             start = 16.dp,
             end = 16.dp,
             top = 8.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 88.dp
+            bottom = bottomPadding.calculateBottomPadding() + 24.dp
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        items(results, key = { "search_${it.id}" }) { video ->
-            val channel = state.channelFor(video.channelId)
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenVideo(video.id) }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
-                ) {
-                    VideoThumbnailArtwork(
-                        video = video,
-                        modifier = Modifier
-                            .width(124.dp)
-                            .height(70.dp)
-                            .clip(RoundedCornerShape(12.dp))
+        item(key = "scope_chips") {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SearchScope.entries, key = { it.name }) { scope ->
+                    FilterChip(
+                        selected = state.searchScope == scope,
+                        onClick = { onSelectScope(scope) },
+                        label = { Text(scope.label) }
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(
-                            text = video.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${channel.name} · ${video.tag}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                }
+            }
+        }
+
+        item(key = "section_label") {
+            Text(
+                text = if (state.searchQuery.isBlank()) {
+                    when (state.searchScope) {
+                        SearchScope.LIBRARY -> "From your library"
+                        SearchScope.YOUTUBE -> "Recommended"
+                        SearchScope.ALL -> "Recent in your library"
                     }
-                    IconButton(onClick = { onOpenVideoMenu(video.id) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "More options for ${video.title}",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    "Results (${results.size})"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        if (results.isEmpty()) {
+            item(key = "empty_search") {
+                Column(
+                    modifier = Modifier.padding(vertical = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "No matching videos",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Try a different title, channel, or scope.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            items(results, key = { "search_${it.id}" }) { video ->
+                val channel = state.channelFor(video.channelId)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenVideo(video.id) }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
+                    ) {
+                        VideoThumbnailArtwork(
+                            video = video,
+                            modifier = Modifier
+                                .width(124.dp)
+                                .height(70.dp)
+                                .clip(RoundedCornerShape(12.dp))
                         )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = video.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${channel.name} · ${video.tag}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { onOpenVideoMenu(video.id) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More options for ${video.title}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

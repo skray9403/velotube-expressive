@@ -3,6 +3,7 @@ package com.velotube.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.velotube.model.FeedFilter
+import com.velotube.model.SearchScope
 import com.velotube.model.VeloTubeRoute
 import com.velotube.model.VeloTubeSettings
 import com.velotube.model.VeloTubeUiState
@@ -28,6 +29,42 @@ class VeloTubeViewModel : ViewModel() {
 
     private var playbackJob: Job? = null
     private var syncJob: Job? = null
+
+    fun selectTopLevelTab(route: VeloTubeRoute) {
+        _uiState.update { state ->
+            if (state.currentRoute == route) return@update state
+            val nextStack = if (route is VeloTubeRoute.Home) {
+                listOf(VeloTubeRoute.Home)
+            } else {
+                listOf(VeloTubeRoute.Home, route)
+            }
+            state.copy(
+                backStack = nextStack,
+                contextMenuVideoId = null,
+                isFullscreen = false
+            )
+        }
+    }
+
+    fun openChannel(channelId: String) {
+        _uiState.update { state ->
+            val target = VeloTubeRoute.ChannelDetail(channelId)
+            if (state.currentRoute == target) return@update state
+            // If coming from Watch directly over this Channel, pop back instead of stacking
+            if (state.currentRoute is VeloTubeRoute.Watch && state.previousRoute == target) {
+                return@update state.copy(
+                    backStack = state.backStack.dropLast(1),
+                    contextMenuVideoId = null,
+                    isFullscreen = false
+                )
+            }
+            state.copy(
+                backStack = state.backStack + target,
+                contextMenuVideoId = null,
+                isFullscreen = false
+            )
+        }
+    }
 
     fun navigateTo(route: VeloTubeRoute) {
         _uiState.update { state ->
@@ -128,6 +165,10 @@ class VeloTubeViewModel : ViewModel() {
         _uiState.update { it.copy(searchQuery = query) }
     }
 
+    fun setSearchScope(scope: SearchScope) {
+        _uiState.update { it.copy(searchScope = scope) }
+    }
+
     fun triggerSync() {
         if (_uiState.value.isSyncing) return
         syncJob?.cancel()
@@ -150,10 +191,24 @@ class VeloTubeViewModel : ViewModel() {
         emitMessage(if (added) "Saved to Watch later" else "Removed from Watch later")
     }
 
+    fun toggleDislike(videoId: String) {
+        _uiState.update { state ->
+            val nextDisliked = if (videoId in state.dislikedIds) {
+                state.dislikedIds - videoId
+            } else {
+                state.dislikedIds + videoId
+            }
+            state.copy(
+                dislikedIds = nextDisliked,
+                likedIds = if (videoId in nextDisliked) state.likedIds - videoId else state.likedIds
+            )
+        }
+    }
+
     fun toggleLike(videoId: String) {
         _uiState.update { state ->
             val updated = if (videoId in state.likedIds) state.likedIds - videoId else state.likedIds + videoId
-            state.copy(likedIds = updated)
+            state.copy(likedIds = updated, dislikedIds = if (videoId in updated) state.dislikedIds - videoId else state.dislikedIds)
         }
     }
 
