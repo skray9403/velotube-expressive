@@ -340,9 +340,9 @@ fun SettingsScreen(
                         AndroidView(
                             factory = { ctx ->
                                 CookieManager.getInstance().setAcceptCookie(true)
-                                WebView(ctx).apply { wv ->
-                                    wv.settings.javaScriptEnabled = true
-                                    wv.settings.domStorageEnabled = true
+                                WebView(ctx).apply {
+                                    this.settings.javaScriptEnabled = true
+                                    this.settings.domStorageEnabled = true
                                     webViewClient = object : WebViewClient() {
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             super.onPageFinished(view, url)
