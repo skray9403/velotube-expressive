@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -82,7 +83,9 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velotube.model.VeloTubeUiState
@@ -148,7 +151,7 @@ fun WatchScreen(
 
     val onVerticalDragDelta: (Float) -> Unit = { dy ->
         scope.launch {
-            val next = (dragOffsetY.value + dy).coerceIn(-220f, 320f)
+            val next = (dragOffsetY.value + dy).coerceIn(-600f, 1400f)
             dragOffsetY.snapTo(next)
         }
     }
@@ -165,7 +168,7 @@ fun WatchScreen(
                     onSetFullscreen(false)
                 }
                 !state.isFullscreen && offset > swipeThresholdPx -> {
-                    dragOffsetY.animateTo(260f, animationSpec = spatialSpring)
+                    dragOffsetY.animateTo(720f, animationSpec = spatialSpring)
                     dragOffsetY.snapTo(0f)
                     onMinimize()
                 }
@@ -182,18 +185,8 @@ fun WatchScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .statusBarsPadding()
-                .graphicsLayer {
-                    val drag = dragOffsetY.value
-                    if (drag > 0f && !state.isFullscreen) {
-                        translationY = drag * 0.45f
-                        val s = (1f - (drag / 1800f)).coerceIn(0.92f, 1f)
-                        scaleX = s
-                        scaleY = s
-                    } else if (drag < 0f && !state.isFullscreen) {
-                        val s = (1f + (-drag / 2400f)).coerceIn(1f, 1.05f)
-                        scaleX = s
-                        scaleY = s
-                    }
+                .offset {
+                    IntOffset(0, dragOffsetY.value.roundToInt())
                 }
         ) {
             // Single persistent PlayerSurface: expands to fillMaxSize() when fullscreen so WebView never reloads!
@@ -228,7 +221,11 @@ fun WatchScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .graphicsLayer {
+                            val d = dragOffsetY.value
+                            alpha = if (d > 0f) (1f - d / 500f).coerceIn(0f, 1f) else 1f
+                        },
                     contentPadding = PaddingValues(
                         top = 16.dp,
                         bottom = bottomPadding.calculateBottomPadding() + 32.dp
@@ -1004,7 +1001,7 @@ private fun YouTubeEmbedPlayer(
     AndroidView(
         factory = { context ->
             SwipeableYouTubeWebView(context).apply {
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                setLayerType(View.LAYER_TYPE_NONE, null)
                 setBackgroundColor(AndroidColor.BLACK)
                 val webView = this
                 CookieManager.getInstance().apply {

@@ -2,18 +2,16 @@ package com.velotube.ui
 
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -39,14 +37,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.velotube.model.VeloTubeRoute
 import com.velotube.model.VeloTubeUiState
 import com.velotube.state.VeloTubeViewModel
+import com.velotube.ui.components.FloatingPipMiniPlayer
 import com.velotube.ui.components.LayeredVideoContextMenu
-import com.velotube.ui.components.VeloTubeBottomChrome
+import com.velotube.ui.components.VeloTubeBottomNavBar
 import com.velotube.ui.components.VeloTubeTopBar
 import com.velotube.ui.screens.ChannelScreen
 import com.velotube.ui.screens.HomeScreen
@@ -90,7 +90,6 @@ fun VeloTubeApp(
     }
 
     val previousRoute = state.previousRoute
-    // Only triggers composition on the single false <-> true transition, not every swipe frame
     val showUnderlay by remember(previousRoute, state.isFullscreen, state.contextMenuVideoId) {
         derivedStateOf {
             backProgress.value > 0.001f &&
@@ -131,9 +130,9 @@ fun VeloTubeApp(
             }
         }
 
-        // Draw-phase predictive back: zero composition during 120 Hz back gesture
-        Box(
-            modifier = Modifier
+        // Only attach graphicsLayer during active predictive-back gesture so WebView GPU video never blanks!
+        val foregroundModifier = if (showUnderlay) {
+            Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val p = backProgress.value.coerceIn(0f, 1f)
@@ -142,12 +141,14 @@ fun VeloTubeApp(
                     scaleX = s
                     scaleY = s
                     translationX = shiftSign * maxShiftPx * p
-                    if (p > 0.001f) {
-                        shape = swipeCornerShape
-                        clip = true
-                    }
+                    shape = swipeCornerShape
+                    clip = true
                 }
-        ) {
+        } else {
+            Modifier.fillMaxSize()
+        }
+
+        Box(modifier = foregroundModifier) {
             RouteScaffold(
                 route = state.currentRoute,
                 state = state,
@@ -159,12 +160,32 @@ fun VeloTubeApp(
             )
         }
 
+        // True floating draggable 16:9 PiP Mini-Player in bottom-right above NavigationBar
+        val activeVideo = state.activeVideo
+        val progressMap by viewModel.playbackProgress.collectAsStateWithLifecycle()
+        FloatingPipMiniPlayer(
+            visible = state.showMiniPlayer && !state.isFullscreen,
+            video = activeVideo,
+            channel = activeVideo?.let { state.channelFor(it.channelId) },
+            progressProvider = { activeVideo?.let { progressMap[it.id] } ?: 0f },
+            isPlaying = state.isPlaying,
+            onExpand = {
+                state.activeVideoId?.let { viewModel.openVideo(it) }
+            },
+            onTogglePlayPause = viewModel::togglePlayPause,
+            onDismiss = viewModel::dismissMiniPlayer,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 12.dp, bottom = 92.dp)
+        )
+
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (state.showMiniPlayer) 154.dp else 88.dp)
+                .padding(bottom = 88.dp)
         )
 
         val menuVideo = state.contextMenuVideoId?.let { id ->
@@ -235,21 +256,9 @@ private fun RouteScaffold(
         },
         bottomBar = {
             if (showBottomBar && !state.isFullscreen) {
-                val activeVideo = state.activeVideo
-                val progressMap by viewModel.playbackProgress.collectAsStateWithLifecycle()
-                VeloTubeBottomChrome(
+                VeloTubeBottomNavBar(
                     currentRoute = route,
-                    showMiniPlayer = state.showMiniPlayer,
-                    activeVideo = activeVideo,
-                    activeChannel = activeVideo?.let { state.channelFor(it.channelId) },
-                    progressProvider = { activeVideo?.let { progressMap[it.id] } ?: 0f },
-                    isPlaying = state.isPlaying,
-                    onSelectTab = viewModel::selectTopLevelTab,
-                    onOpenWatch = {
-                        state.activeVideoId?.let { viewModel.openVideo(it) }
-                    },
-                    onTogglePlayPause = viewModel::togglePlayPause,
-                    onDismissMiniPlayer = viewModel::dismissMiniPlayer
+                    onSelectTab = viewModel::selectTopLevelTab
                 )
             }
         }
@@ -259,7 +268,6 @@ private fun RouteScaffold(
             .padding(top = innerPadding.calculateTopPadding())
 
         val spatialIntSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-        val defaultFloatSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
         val fastFloatSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
         val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
@@ -267,12 +275,9 @@ private fun RouteScaffold(
             targetState = route,
             transitionSpec = {
                 when {
-                    targetState is VeloTubeRoute.Watch -> {
-                        (slideInVertically(spatialIntSpec) { it / 5 } + fadeIn(effectsSpec)) togetherWith fadeOut(effectsSpec)
-                    }
-                    initialState is VeloTubeRoute.Watch -> {
-                        fadeIn(effectsSpec) togetherWith
-                            (slideOutVertically(spatialIntSpec) { it / 5 } + fadeOut(effectsSpec))
+                    // Zero graphicsLayer alpha/scale on Watch so Android WebView hardware video never blanks!
+                    targetState is VeloTubeRoute.Watch || initialState is VeloTubeRoute.Watch -> {
+                        EnterTransition.None togetherWith ExitTransition.None
                     }
                     targetState is VeloTubeRoute.ChannelDetail || targetState is VeloTubeRoute.Settings -> {
                         (slideInHorizontally(spatialIntSpec) { it / 4 } + fadeIn(effectsSpec)) togetherWith
@@ -290,83 +295,83 @@ private fun RouteScaffold(
             },
             label = "routeTransition"
         ) { targetRoute ->
-        when (targetRoute) {
-            is VeloTubeRoute.Home -> {
-                HomeScreen(
-                    state = state,
-                    bottomPadding = innerPadding,
-                    onSelectFilter = viewModel::setFeedFilter,
-                    onOpenVideo = viewModel::openVideo,
-                    onOpenChannel = viewModel::openChannel,
-                    onOpenVideoMenu = viewModel::openContextMenu,
-                    modifier = contentModifier
-                )
+            when (targetRoute) {
+                is VeloTubeRoute.Home -> {
+                    HomeScreen(
+                        state = state,
+                        bottomPadding = innerPadding,
+                        onSelectFilter = viewModel::setFeedFilter,
+                        onOpenVideo = viewModel::openVideo,
+                        onOpenChannel = viewModel::openChannel,
+                        onOpenVideoMenu = viewModel::openContextMenu,
+                        modifier = contentModifier
+                    )
+                }
+                is VeloTubeRoute.Library -> {
+                    LibraryScreen(
+                        state = state,
+                        bottomPadding = innerPadding,
+                        onSyncNow = viewModel::triggerSync,
+                        onOpenChannel = viewModel::openChannel,
+                        onOpenVideo = viewModel::openVideo,
+                        modifier = contentModifier
+                    )
+                }
+                is VeloTubeRoute.Search -> {
+                    SearchScreen(
+                        state = state,
+                        bottomPadding = innerPadding,
+                        onSelectScope = viewModel::setSearchScope,
+                        onOpenVideo = viewModel::openVideo,
+                        onOpenVideoMenu = viewModel::openContextMenu,
+                        modifier = contentModifier
+                    )
+                }
+                is VeloTubeRoute.Watch -> {
+                    WatchScreen(
+                        videoId = targetRoute.videoId,
+                        state = state,
+                        progressFlow = viewModel.playbackProgress,
+                        bottomPadding = innerPadding,
+                        onMinimize = { viewModel.navigateBack() },
+                        onToggleCaptions = viewModel::toggleCaptions,
+                        onCastClick = viewModel::notifyCastPrompt,
+                        onTogglePlayPause = viewModel::togglePlayPause,
+                        onSeekBySeconds = viewModel::seekBySeconds,
+                        onSeekToFraction = viewModel::seekToFraction,
+                        onSetFullscreen = viewModel::setFullscreen,
+                        onOpenChannel = viewModel::openChannel,
+                        onToggleSubscribe = viewModel::toggleSubscribe,
+                        onToggleLike = viewModel::toggleLike,
+                        onToggleDislike = viewModel::toggleDislike,
+                        onToggleWatchLater = viewModel::toggleWatchLater,
+                        onOpenPlaylistMenu = viewModel::openContextMenu,
+                        onShareVideo = onCopyLink,
+                        onAddComment = viewModel::addComment,
+                        onOpenVideo = viewModel::openVideo,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                is VeloTubeRoute.ChannelDetail -> {
+                    ChannelScreen(
+                        channelId = targetRoute.channelId,
+                        state = state,
+                        bottomPadding = innerPadding,
+                        onToggleSubscribe = viewModel::toggleSubscribe,
+                        onOpenVideo = viewModel::openVideo,
+                        onOpenVideoMenu = viewModel::openContextMenu,
+                        modifier = contentModifier
+                    )
+                }
+                is VeloTubeRoute.Settings -> {
+                    SettingsScreen(
+                        settings = state.settings,
+                        bottomPadding = innerPadding,
+                        onUpdateSettings = viewModel::updateSettings,
+                        modifier = contentModifier
+                    )
+                }
             }
-            is VeloTubeRoute.Library -> {
-                LibraryScreen(
-                    state = state,
-                    bottomPadding = innerPadding,
-                    onSyncNow = viewModel::triggerSync,
-                    onOpenChannel = viewModel::openChannel,
-                    onOpenVideo = viewModel::openVideo,
-                    modifier = contentModifier
-                )
-            }
-            is VeloTubeRoute.Search -> {
-                SearchScreen(
-                    state = state,
-                    bottomPadding = innerPadding,
-                    onSelectScope = viewModel::setSearchScope,
-                    onOpenVideo = viewModel::openVideo,
-                    onOpenVideoMenu = viewModel::openContextMenu,
-                    modifier = contentModifier
-                )
-            }
-            is VeloTubeRoute.Watch -> {
-                WatchScreen(
-                    videoId = targetRoute.videoId,
-                    state = state,
-                    progressFlow = viewModel.playbackProgress,
-                    bottomPadding = innerPadding,
-                    onMinimize = { viewModel.navigateBack() },
-                    onToggleCaptions = viewModel::toggleCaptions,
-                    onCastClick = viewModel::notifyCastPrompt,
-                    onTogglePlayPause = viewModel::togglePlayPause,
-                    onSeekBySeconds = viewModel::seekBySeconds,
-                    onSeekToFraction = viewModel::seekToFraction,
-                    onSetFullscreen = viewModel::setFullscreen,
-                    onOpenChannel = viewModel::openChannel,
-                    onToggleSubscribe = viewModel::toggleSubscribe,
-                    onToggleLike = viewModel::toggleLike,
-                    onToggleDislike = viewModel::toggleDislike,
-                    onToggleWatchLater = viewModel::toggleWatchLater,
-                    onOpenPlaylistMenu = viewModel::openContextMenu,
-                    onShareVideo = onCopyLink,
-                    onAddComment = viewModel::addComment,
-                    onOpenVideo = viewModel::openVideo,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            is VeloTubeRoute.ChannelDetail -> {
-                ChannelScreen(
-                    channelId = targetRoute.channelId,
-                    state = state,
-                    bottomPadding = innerPadding,
-                    onToggleSubscribe = viewModel::toggleSubscribe,
-                    onOpenVideo = viewModel::openVideo,
-                    onOpenVideoMenu = viewModel::openContextMenu,
-                    modifier = contentModifier
-                )
-            }
-            is VeloTubeRoute.Settings -> {
-                SettingsScreen(
-                    settings = state.settings,
-                    bottomPadding = innerPadding,
-                    onUpdateSettings = viewModel::updateSettings,
-                    modifier = contentModifier
-                )
-            }
-        }
         }
     }
 }

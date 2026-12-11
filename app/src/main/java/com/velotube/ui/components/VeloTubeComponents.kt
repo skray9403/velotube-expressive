@@ -1,6 +1,14 @@
 package com.velotube.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.material3.NavigationBar
@@ -1117,87 +1125,186 @@ fun ExpressiveTogglePill(
     }
 }
 
+@Composable
+fun VeloTubeBottomNavBar(
+    currentRoute: VeloTubeRoute,
+    onSelectTab: (VeloTubeRoute) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp,
+        modifier = modifier
+    ) {
+        NavigationBarItem(
+            selected = currentRoute is VeloTubeRoute.Home,
+            onClick = { onSelectTab(VeloTubeRoute.Home) },
+            icon = { Icon(VeloIcons.Subscriptions, contentDescription = null) },
+            label = { Text("Subscriptions") }
+        )
+        NavigationBarItem(
+            selected = currentRoute is VeloTubeRoute.Library,
+            onClick = { onSelectTab(VeloTubeRoute.Library) },
+            icon = { Icon(VeloIcons.VideoLibrary, contentDescription = null) },
+            label = { Text("Library") }
+        )
+        NavigationBarItem(
+            selected = currentRoute is VeloTubeRoute.Search,
+            onClick = { onSelectTab(VeloTubeRoute.Search) },
+            icon = { Icon(VeloIcons.Search, contentDescription = null) },
+            label = { Text("Search") }
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun VeloTubeBottomChrome(
-    currentRoute: VeloTubeRoute,
-    showMiniPlayer: Boolean,
-    activeVideo: Video?,
-    activeChannel: Channel?,
+fun FloatingPipMiniPlayer(
+    visible: Boolean,
+    video: Video?,
+    channel: Channel?,
     progressProvider: () -> Float,
     isPlaying: Boolean,
-    onSelectTab: (VeloTubeRoute) -> Unit,
-    onOpenWatch: () -> Unit,
+    onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onDismissMiniPlayer: () -> Unit,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extendedColors = LocalVeloTubeColors.current
-    Column(
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
+    val spatialSpring = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+
+    AnimatedVisibility(
+        visible = visible && video != null && channel != null,
+        enter = scaleIn(initialScale = 0.82f, animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) +
+            fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+        exit = scaleOut(targetScale = 0.82f, animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
+            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
         modifier = modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
-        AnimatedVisibility(
-            visible = showMiniPlayer && activeVideo != null && activeChannel != null,
-            enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
-            exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
-        ) {
-            if (activeVideo != null && activeChannel != null) {
-                Surface(
-                    onClick = onOpenWatch,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                ) {
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
-                        ) {
-                            VideoThumbnailArtwork(
-                                video = activeVideo,
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+        if (video != null && channel != null) {
+            Surface(
+                onClick = onExpand,
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Black,
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .width(204.dp)
+                    .aspectRatio(16f / 9f)
+                    .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
+                    .pointerInput(video.id) {
+                        detectDragGestures(
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                scope.launch {
+                                    offsetX.snapTo((offsetX.value + dragAmount.x).coerceIn(-560f, 160f))
+                                    offsetY.snapTo((offsetY.value + dragAmount.y).coerceIn(-260f, 220f))
+                                }
+                            },
+                            onDragEnd = {
+                                scope.launch {
+                                    when {
+                                        offsetY.value < -120f -> {
+                                            offsetX.snapTo(0f)
+                                            offsetY.snapTo(0f)
+                                            onExpand()
+                                        }
+                                        offsetY.value > 110f || offsetX.value > 110f -> {
+                                            offsetX.snapTo(0f)
+                                            offsetY.snapTo(0f)
+                                            onDismiss()
+                                        }
+                                        else -> {
+                                            // Snap horizontally to left or right edge, reset Y
+                                            val snapX = if (offsetX.value < -220f) -420f else 0f
+                                            launch { offsetX.animateTo(snapX, animationSpec = spatialSpring) }
+                                            launch { offsetY.animateTo(0f, animationSpec = spatialSpring) }
+                                        }
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    launch { offsetX.animateTo(0f, animationSpec = spatialSpring) }
+                                    launch { offsetY.animateTo(0f, animationSpec = spatialSpring) }
+                                }
+                            }
+                        )
+                    }
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.55f),
+                                        Color.Black.copy(alpha = 0.15f),
+                                        Color.Black.copy(alpha = 0.72f)
+                                    )
+                                )
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeVideo.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = activeChannel.name,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = onTogglePlayPause) {
-                                Icon(
-                                    imageVector = if (isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play"
-                                )
-                            }
-                            IconButton(onClick = onDismissMiniPlayer) {
-                                Icon(
-                                    imageVector = VeloIcons.Close,
-                                    contentDescription = "Close mini-player"
-                                )
-                            }
+                    )
+
+                    // Top-right compact close button
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(32.dp)
+                            .padding(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = VeloIcons.Close,
+                            contentDescription = "Close mini-player",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    // Center compact Play/Pause button
+                    Surface(
+                        onClick = onTogglePlayPause,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
+                    }
+
+                    // Bottom title + progress bar
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                    ) {
+                        Text(
+                            text = video.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                         LinearWavyProgressIndicator(
                             progress = { progressProvider().coerceIn(0f, 1f) },
                             amplitude = { 0f },
                             color = extendedColors.brandRed,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            trackColor = Color.White.copy(alpha = 0.28f),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(3.dp)
@@ -1205,30 +1312,6 @@ fun VeloTubeBottomChrome(
                     }
                 }
             }
-        }
-
-        NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 0.dp
-        ) {
-            NavigationBarItem(
-                selected = currentRoute is VeloTubeRoute.Home,
-                onClick = { onSelectTab(VeloTubeRoute.Home) },
-                icon = { Icon(VeloIcons.Subscriptions, contentDescription = null) },
-                label = { Text("Subscriptions") }
-            )
-            NavigationBarItem(
-                selected = currentRoute is VeloTubeRoute.Library,
-                onClick = { onSelectTab(VeloTubeRoute.Library) },
-                icon = { Icon(VeloIcons.VideoLibrary, contentDescription = null) },
-                label = { Text("Library") }
-            )
-            NavigationBarItem(
-                selected = currentRoute is VeloTubeRoute.Search,
-                onClick = { onSelectTab(VeloTubeRoute.Search) },
-                icon = { Icon(VeloIcons.Search, contentDescription = null) },
-                label = { Text("Search") }
-            )
         }
     }
 }
