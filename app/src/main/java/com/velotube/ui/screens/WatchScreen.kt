@@ -564,8 +564,9 @@ fun PersistentYouTubePlayerOverlay(
         BoxWithConstraints(modifier = modifier.fillMaxSize()) {
             val screenW = maxWidth
             val screenH = maxHeight
-            val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val sysBarsPadding = WindowInsets.systemBars.asPaddingValues()
+            val statusBarTop = sysBarsPadding.calculateTopPadding()
+            val navBarBottom = sysBarsPadding.calculateBottomPadding()
             val entry = entryProgress.value.coerceIn(0f, 1f)
 
             // Expanded 16:9 top player dimensions
