@@ -91,6 +91,13 @@ sealed interface VeloTubeRoute {
     data object Settings : VeloTubeRoute
 }
 
+enum class VideoCodecPreference(val label: String) {
+    AUTO("Auto"),
+    AV1("AV1"),
+    VP9("VP9"),
+    H264("H.264")
+}
+
 @Immutable
 data class VeloTubeSettings(
     val liveSubscriptionSync: Boolean = true,
@@ -98,7 +105,8 @@ data class VeloTubeSettings(
     val sponsorBlockAutoSkip: Boolean = true,
     val returnYouTubeDislike: Boolean = true,
     val pausableComposition120Hz: Boolean = true,
-    val http3CronetPrewarm: Boolean = true
+    val http3CronetPrewarm: Boolean = true,
+    val preferredVideoCodec: VideoCodecPreference = VideoCodecPreference.AUTO
 )
 
 @Immutable

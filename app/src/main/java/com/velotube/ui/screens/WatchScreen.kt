@@ -19,6 +19,13 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import com.velotube.model.VideoCodecPreference
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -135,6 +142,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private const val PLAYER_TAG = "VeloTubePlayer"
+
+private enum class PipCorner {
+    TOP_START,
+    TOP_END,
+    BOTTOM_START,
+    BOTTOM_END
+}
 
 private enum class PlayerSheetPage {
     NONE,
@@ -326,7 +340,8 @@ fun PersistentYouTubePlayerOverlay(
         playback?.videoId,
         playback?.engineName,
         state.selectedQualityId,
-        state.selectedAudioTrackId
+        state.selectedAudioTrackId,
+        state.settings.preferredVideoCodec
     ) {
         if (playback == null) {
             exoPlayer.stop()
@@ -363,7 +378,10 @@ fun PersistentYouTubePlayerOverlay(
                 .setReadTimeoutMs(15_000)
         }
 
-        val useAdaptiveHls = state.selectedQualityId == null && !playback.hlsUrl.isNullOrBlank()
+        val codecPref = state.settings.preferredVideoCodec
+        val useAdaptiveHls = state.selectedQualityId == null &&
+            codecPref == VideoCodecPreference.AUTO &&
+            !playback.hlsUrl.isNullOrBlank()
         val mediaSource = if (useAdaptiveHls) {
             Log.i(PLAYER_TAG, "Loading HLS stream engine=${playback.engineName} id=${playback.videoId}")
             HlsMediaSource.Factory(dataSourceFactory)
@@ -371,7 +389,7 @@ fun PersistentYouTubePlayerOverlay(
                 .createMediaSource(MediaItem.fromUri(playback.hlsUrl!!))
         } else {
             val selectedQuality = playback.videoQualities.firstOrNull { it.id == state.selectedQualityId }
-                ?: playback.defaultQuality
+                ?: playback.defaultQualityFor(codecPref.name)
             val selectedAudio = playback.audioTracks.firstOrNull { it.id == state.selectedAudioTrackId }
                 ?: playback.defaultAudio
 
@@ -463,13 +481,33 @@ fun PersistentYouTubePlayerOverlay(
         }
     }
 
+    // Smooth entrance spring when opening the player overlay (eliminates hard cut)
+    val entryProgress = remember { Animatable(0f) }
+    val spatialSpring = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(Unit) {
+        entryProgress.animateTo(1f, animationSpec = spatialSpring)
+    }
+
     // 1:1 finger-tracked morphing progress: 0f = Expanded Watch, 1f = Floating 16:9 PiP
     val collapseProgress = remember { Animatable(if (state.isPlayerExpanded) 0f else 1f) }
-    val spatialSpring = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+
+    // 4-corner 2D magnetic PiP docking state
+    var pipCorner by remember { mutableStateOf(PipCorner.BOTTOM_END) }
+    val pipDragX = remember { Animatable(0f) }
+    val pipDragY = remember { Animatable(0f) }
+    var pipControlsVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(state.isPlayerExpanded, state.isFullscreen) {
         val target = if (state.isPlayerExpanded || state.isFullscreen) 0f else 1f
+        if (target == 1f) pipControlsVisible = true
         collapseProgress.animateTo(target, animationSpec = spatialSpring)
+    }
+
+    LaunchedEffect(pipControlsVisible, state.isPlaying, state.isPlayerExpanded) {
+        if (!state.isPlayerExpanded && pipControlsVisible && state.isPlaying) {
+            delay(2_200L)
+            pipControlsVisible = false
+        }
     }
 
     var controlsVisible by remember { mutableStateOf(true) }
@@ -526,25 +564,44 @@ fun PersistentYouTubePlayerOverlay(
         BoxWithConstraints(modifier = modifier.fillMaxSize()) {
             val screenW = maxWidth
             val screenH = maxHeight
+            val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val entry = entryProgress.value.coerceIn(0f, 1f)
 
             // Expanded 16:9 top player dimensions
             val expandedPlayerW = screenW
             val expandedPlayerH = if (state.isFullscreen) screenH else screenW * (9f / 16f)
+            val expandedPlayerY = if (state.isFullscreen) 0.dp else statusBarTop
 
-            // Floating 16:9 PiP card in bottom-right above nav bar
-            val pipW = 208.dp
-            val pipH = 117.dp
-            val pipMarginEnd = 12.dp
-            val pipMarginBottom = 96.dp
-            val pipX = (screenW - pipW - pipMarginEnd).coerceAtLeast(0.dp)
-            val pipY = (screenH - pipH - pipMarginBottom).coerceAtLeast(0.dp)
+            // Floating 16:9 PiP card cleanly clearing both status bar and bottom navigation bar
+            val pipW = 204.dp
+            val pipH = 115.dp
+            val pipMarginH = 12.dp
+            val pipTopY = statusBarTop + 12.dp
+            val pipBottomY = (screenH - pipH - navBarBottom - 94.dp).coerceAtLeast(pipTopY)
+            val pipStartX = pipMarginH
+            val pipEndX = (screenW - pipW - pipMarginH).coerceAtLeast(pipStartX)
+
+            val targetPipX = when (pipCorner) {
+                PipCorner.TOP_START, PipCorner.BOTTOM_START -> pipStartX
+                PipCorner.TOP_END, PipCorner.BOTTOM_END -> pipEndX
+            }
+            val targetPipY = when (pipCorner) {
+                PipCorner.TOP_START, PipCorner.TOP_END -> pipTopY
+                PipCorner.BOTTOM_START, PipCorner.BOTTOM_END -> pipBottomY
+            }
 
             val currentPlayerW = if (state.isFullscreen) screenW else lerp(expandedPlayerW, pipW, p)
             val currentPlayerH = if (state.isFullscreen) screenH else lerp(expandedPlayerH, pipH, p)
-            val currentPlayerX = if (state.isFullscreen) 0.dp else lerp(0.dp, pipX, p)
-            val currentPlayerY = if (state.isFullscreen) 0.dp else lerp(0.dp, pipY, p)
-            val currentCorner = if (state.isFullscreen) 0.dp else lerp(0.dp, 20.dp, p)
-            val dragRangePx = with(density) { (pipY.toPx()).coerceAtLeast(240f) }
+            val currentPlayerX = if (state.isFullscreen) 0.dp else lerp(0.dp, targetPipX, p)
+            val currentPlayerY = if (state.isFullscreen) 0.dp else lerp(expandedPlayerY, targetPipY, p)
+            val currentCorner = if (state.isFullscreen) 0.dp else lerp(0.dp, 18.dp, p)
+            val dragRangePx = with(density) { (pipBottomY - expandedPlayerY).toPx().coerceAtLeast(240f) }
+            val pipStartXPx = with(density) { pipStartX.toPx() }
+            val pipEndXPx = with(density) { pipEndX.toPx() }
+            val pipTopYPx = with(density) { pipTopY.toPx() }
+            val pipBottomYPx = with(density) { pipBottomY.toPx() }
+            val entryRisePx = with(density) { 120.dp.toPx() }
 
             // 1. Expanded Watch background + scrollable metadata (fades out cleanly as player morphs to PiP)
             if (!state.isFullscreen && p < 0.99f) {
@@ -553,7 +610,10 @@ fun PersistentYouTubePlayerOverlay(
                     contentColor = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = (1f - p * 1.15f).coerceIn(0f, 1f) }
+                        .graphicsLayer {
+                            alpha = ((1f - p * 1.15f) * entry).coerceIn(0f, 1f)
+                            translationY = (1f - entry) * entryRisePx
+                        }
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         // Subtle Ambient Mode radial glow behind the top video frame
@@ -607,78 +667,140 @@ fun PersistentYouTubePlayerOverlay(
                 }
             }
 
-            // 2. The SINGLE persistent Video Surface container — 1:1 morphing between Watch, Fullscreen, and Floating PiP
-            val playerTopPadding = if (state.isFullscreen) Modifier else Modifier.statusBarsPadding()
+            // 2. The SINGLE persistent Video Surface container — 1:1 morphing + 4-corner 2D magnetic PiP
             Box(
-                modifier = playerTopPadding
+                modifier = Modifier
                     .offset {
                         IntOffset(
-                            x = with(density) { currentPlayerX.roundToPx() },
-                            y = with(density) { currentPlayerY.roundToPx() }
+                            x = with(density) { currentPlayerX.roundToPx() } + (pipDragX.value * p).roundToInt(),
+                            y = with(density) { currentPlayerY.roundToPx() } +
+                                (pipDragY.value * p).roundToInt() +
+                                ((1f - entry) * entryRisePx).roundToInt()
                         )
                     }
                     .width(currentPlayerW)
                     .height(currentPlayerH)
+                    .graphicsLayer {
+                        val s = 0.96f + (0.04f * entry)
+                        scaleX = s
+                        scaleY = s
+                        alpha = entry
+                    }
                     .shadow(
-                        elevation = lerp(0.dp, 16.dp, p),
+                        elevation = lerp(0.dp, 18.dp, p),
                         shape = RoundedCornerShape(currentCorner),
                         clip = false
                     )
                     .clip(RoundedCornerShape(currentCorner))
                     .background(Color.Black)
-                    .pointerInput(state.isFullscreen, state.isPlayerExpanded, isScreenLocked) {
-                        var totalDragY = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { totalDragY = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                if (!isScreenLocked) {
-                                    totalDragY += dragAmount
-                                    if (!state.isFullscreen) {
-                                        val next = (collapseProgress.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                        scope.launch { collapseProgress.snapTo(next) }
+                    .pointerInput(state.isFullscreen, state.isPlayerExpanded, isScreenLocked, pipCorner) {
+                        if (!state.isPlayerExpanded && !state.isFullscreen) {
+                            // Free 2D drag with velocity-projected 4-corner magnetic spring snap
+                            val tracker = VelocityTracker()
+                            detectDragGestures(
+                                onDragStart = {
+                                    tracker.resetTracking()
+                                    pipControlsVisible = true
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    tracker.addPosition(change.uptimeMillis, change.position)
+                                    scope.launch {
+                                        pipDragX.snapTo(pipDragX.value + dragAmount.x)
+                                        pipDragY.snapTo(pipDragY.value + dragAmount.y)
                                     }
+                                },
+                                onDragEnd = {
+                                    val vel = tracker.calculateVelocity()
+                                    val curX = with(density) { targetPipX.toPx() } + pipDragX.value
+                                    val curY = with(density) { targetPipY.toPx() } + pipDragY.value
+                                    val projX = curX + vel.x * 0.14f
+                                    val projY = curY + vel.y * 0.14f
+
+                                    // Fling off bottom edge dismisses PiP cleanly
+                                    if (projY > pipBottomYPx + 180f && vel.y > 450f) {
+                                        onDismiss()
+                                        return@detectDragGestures
+                                    }
+
+                                    val midX = (pipStartXPx + pipEndXPx) / 2f
+                                    val midY = (pipTopYPx + pipBottomYPx) / 2f
+                                    val nextCorner = when {
+                                        projX < midX && projY < midY -> PipCorner.TOP_START
+                                        projX >= midX && projY < midY -> PipCorner.TOP_END
+                                        projX < midX -> PipCorner.BOTTOM_START
+                                        else -> PipCorner.BOTTOM_END
+                                    }
+                                    val nextX = if (nextCorner == PipCorner.TOP_START || nextCorner == PipCorner.BOTTOM_START) pipStartXPx else pipEndXPx
+                                    val nextY = if (nextCorner == PipCorner.TOP_START || nextCorner == PipCorner.TOP_END) pipTopYPx else pipBottomYPx
+                                    val deltaX = curX - nextX
+                                    val deltaY = curY - nextY
+                                    pipCorner = nextCorner
+                                    scope.launch {
+                                        pipDragX.snapTo(deltaX)
+                                        pipDragX.animateTo(0f, initialVelocity = vel.x, animationSpec = spatialSpring)
+                                    }
+                                    scope.launch {
+                                        pipDragY.snapTo(deltaY)
+                                        pipDragY.animateTo(0f, initialVelocity = vel.y, animationSpec = spatialSpring)
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch { pipDragX.animateTo(0f, animationSpec = spatialSpring) }
+                                    scope.launch { pipDragY.animateTo(0f, animationSpec = spatialSpring) }
                                 }
-                            },
-                            onDragEnd = {
-                                if (isScreenLocked) {
-                                    // locked
-                                } else if (state.isFullscreen) {
-                                    if (totalDragY > 90f) onSetFullscreen(false)
-                                } else if (state.isPlayerExpanded) {
-                                    when {
-                                        totalDragY < -90f && collapseProgress.value < 0.08f -> {
-                                            onSetFullscreen(true)
+                            )
+                        } else {
+                            // Expanded / Fullscreen vertical gesture with real VelocityTracker spring handoff
+                            val tracker = VelocityTracker()
+                            var totalDragY = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    tracker.resetTracking()
+                                    totalDragY = 0f
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    if (!isScreenLocked) {
+                                        tracker.addPosition(change.uptimeMillis, change.position)
+                                        totalDragY += dragAmount
+                                        if (!state.isFullscreen) {
+                                            val next = (collapseProgress.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
+                                            scope.launch { collapseProgress.snapTo(next) }
                                         }
-                                        collapseProgress.value > 0.28f || totalDragY > 130f -> {
-                                            onMinimize()
-                                        }
-                                        else -> {
-                                            scope.launch {
-                                                collapseProgress.animateTo(0f, animationSpec = spatialSpring)
+                                    }
+                                },
+                                onDragEnd = {
+                                    val velY = tracker.calculateVelocity().y
+                                    val normVel = (velY / dragRangePx).coerceIn(-6f, 6f)
+                                    if (isScreenLocked) {
+                                        // locked
+                                    } else if (state.isFullscreen) {
+                                        if (totalDragY > 85f || velY > 750f) onSetFullscreen(false)
+                                    } else {
+                                        when {
+                                            (totalDragY < -85f || velY < -850f) && collapseProgress.value < 0.08f -> {
+                                                onSetFullscreen(true)
+                                            }
+                                            collapseProgress.value > 0.24f || velY > 650f || totalDragY > 120f -> {
+                                                scope.launch {
+                                                    collapseProgress.animateTo(1f, initialVelocity = normVel, animationSpec = spatialSpring)
+                                                }
+                                                onMinimize()
+                                            }
+                                            else -> {
+                                                scope.launch {
+                                                    collapseProgress.animateTo(0f, initialVelocity = normVel, animationSpec = spatialSpring)
+                                                }
                                             }
                                         }
                                     }
-                                } else {
-                                    when {
-                                        collapseProgress.value < 0.72f || totalDragY < -90f -> {
-                                            onExpand()
-                                        }
-                                        totalDragY > 110f -> {
-                                            onDismiss()
-                                        }
-                                        else -> {
-                                            scope.launch {
-                                                collapseProgress.animateTo(1f, animationSpec = spatialSpring)
-                                            }
-                                        }
-                                    }
+                                },
+                                onDragCancel = {
+                                    val target = if (state.isPlayerExpanded || state.isFullscreen) 0f else 1f
+                                    scope.launch { collapseProgress.animateTo(target, animationSpec = spatialSpring) }
                                 }
-                            },
-                            onDragCancel = {
-                                val target = if (state.isPlayerExpanded || state.isFullscreen) 0f else 1f
-                                scope.launch { collapseProgress.animateTo(target, animationSpec = spatialSpring) }
-                            }
-                        )
+                            )
+                        }
                     }
                     .pointerInput(video.id, p > 0.5f, isScreenLocked) {
                         detectTapGestures(
@@ -1144,46 +1266,63 @@ fun PersistentYouTubePlayerOverlay(
                     }
                 }
 
-                // Floating 16:9 PiP compact overlay (Play/Pause + Close + thin red progress bar)
+                // Floating 16:9 PiP compact overlay (auto-hides controls so faces are unobstructed)
                 if (p >= 0.6f) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { alpha = ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) }
                     ) {
-                        IconButton(
-                            onClick = onDismiss,
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = Color.Black.copy(alpha = 0.6f),
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .size(28.dp)
+                        AnimatedVisibility(
+                            visible = pipControlsVisible || !state.isPlaying,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            Icon(
-                                imageVector = VeloIcons.Close,
-                                contentDescription = "Close mini player",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.24f))
+                            ) {
+                                IconButton(
+                                    onClick = onDismiss,
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = Color.Black.copy(alpha = 0.55f),
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = VeloIcons.Close,
+                                        contentDescription = "Close mini player",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
 
-                        IconButton(
-                            onClick = onTogglePlayPause,
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = Color.Black.copy(alpha = 0.58f),
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
-                                contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                modifier = Modifier.size(22.dp)
-                            )
+                                IconButton(
+                                    onClick = {
+                                        pipControlsVisible = true
+                                        onTogglePlayPause()
+                                    },
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = Color.Black.copy(alpha = 0.55f),
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                        .size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
+                                        contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Box(
@@ -1219,14 +1358,16 @@ fun PersistentYouTubePlayerOverlay(
             AnimatedContent(
                 targetState = activeSheetPage,
                 transitionSpec = {
-                    if (targetState == PlayerSheetPage.MAIN) {
+                    val slide = if (targetState == PlayerSheetPage.MAIN) {
                         (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
                             (slideOutHorizontally { it / 4 } + fadeOut())
                     } else {
                         (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
                             (slideOutHorizontally { -it / 4 } + fadeOut())
                     }
+                    slide using SizeTransform(clip = false)
                 },
+                modifier = Modifier.animateContentSize(),
                 label = "playerSettingsSheet"
             ) { page ->
                 when (page) {
@@ -1843,7 +1984,12 @@ private fun QualityPickerSheet(
                 SelectionRow(
                     title = q.label,
                     subtitle = sub,
-                    badge = if (q.isPremiumEnhanced) "Premium" else null,
+                    badge = when {
+                        q.isPremiumEnhanced -> "Premium"
+                        q.codecFamily == "AV1" -> "AV1"
+                        q.codecFamily == "VP9" -> "VP9"
+                        else -> null
+                    },
                     selected = selectedQualityId == q.id,
                     onClick = { onSelect(q.id) }
                 )

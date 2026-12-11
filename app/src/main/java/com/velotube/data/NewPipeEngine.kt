@@ -10,6 +10,7 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -28,7 +29,15 @@ data class VideoQualityOption(
     val url: String,
     val isMuxed: Boolean = false,
     val isPremiumEnhanced: Boolean = false
-)
+) {
+    val codecFamily: String
+        get() = when {
+            codec.contains("av01", ignoreCase = true) || codec.contains("av1", ignoreCase = true) -> "AV1"
+            codec.contains("vp9", ignoreCase = true) || codec.contains("vp09", ignoreCase = true) -> "VP9"
+            codec.contains("avc", ignoreCase = true) || codec.contains("h264", ignoreCase = true) -> "H.264"
+            else -> codec.uppercase().ifBlank { "VIDEO" }
+        }
+}
 
 @Immutable
 data class AudioTrackOption(
@@ -36,7 +45,8 @@ data class AudioTrackOption(
     val label: String,
     val bitrate: Int,
     val codec: String,
-    val url: String
+    val url: String,
+    val isOriginal: Boolean = false
 )
 
 @Immutable
@@ -67,10 +77,21 @@ data class ExtractedPlayback(
     val engineName: String
 ) {
     val defaultQuality: VideoQualityOption?
-        get() = videoQualities.firstOrNull { it.isPremiumEnhanced }
-            ?: videoQualities.firstOrNull { it.height == 1080 }
-            ?: videoQualities.firstOrNull { it.height == 720 }
-            ?: videoQualities.firstOrNull()
+        get() = defaultQualityFor("AUTO")
+
+    fun defaultQualityFor(codecPref: String): VideoQualityOption? {
+        val pool = when (codecPref.uppercase()) {
+            "AV1" -> videoQualities.filter { it.codecFamily == "AV1" }.ifEmpty { videoQualities }
+            "VP9" -> videoQualities.filter { it.codecFamily == "VP9" }.ifEmpty { videoQualities }
+            "H264", "H.264" -> videoQualities.filter { it.codecFamily == "H.264" }.ifEmpty { videoQualities }
+            else -> videoQualities
+        }
+        return pool.firstOrNull { it.isPremiumEnhanced }
+            ?: pool.firstOrNull { it.height == 1080 }
+            ?: pool.firstOrNull { it.height == 1440 }
+            ?: pool.firstOrNull { it.height == 720 }
+            ?: pool.firstOrNull()
+    }
 
     val defaultAudio: AudioTrackOption?
         get() = audioTracks.firstOrNull()
@@ -154,15 +175,14 @@ object NewPipeEngine {
                     )
                 }
 
-            // Deduplicate by (label, isPremiumEnhanced), preferring higher-compatibility mp4/avc or highest bitrate
+            // Preserve AV1, VP9, and H.264 variants per resolution so AV1 streaming is selectable
             val allQualities = (videoOnly + muxed)
-                .groupBy { it.label }
+                .groupBy { "${it.label}_${it.codecFamily}" }
                 .values
                 .map { group ->
                     group.sortedWith(
                         compareByDescending<VideoQualityOption> { it.isPremiumEnhanced }
                             .thenByDescending { !it.isMuxed }
-                            .thenByDescending { it.codec.contains("avc", ignoreCase = true) }
                             .thenByDescending { it.bitrate }
                     ).first()
                 }
@@ -170,14 +190,21 @@ object NewPipeEngine {
                     compareByDescending<VideoQualityOption> { it.height }
                         .thenByDescending { it.isPremiumEnhanced }
                         .thenByDescending { it.fps }
+                        .thenBy { when (it.codecFamily) { "AV1" -> 0; "VP9" -> 1; "H.264" -> 2; else -> 3 } }
                 )
 
             val audioTracks = info.audioStreams.orEmpty()
                 .mapNotNull { stream ->
                     val streamUrl = stream.content?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val trackName = stream.audioTrackName?.takeIf { it.isNotBlank() }
+                    val rawName = stream.audioTrackName?.takeIf { it.isNotBlank() }
                         ?: stream.audioLocale?.displayName?.takeIf { it.isNotBlank() }
                         ?: "Original"
+                    val isOrig = stream.audioTrackType == AudioTrackType.ORIGINAL ||
+                        rawName.contains("original", ignoreCase = true) ||
+                        (stream.audioTrackType == null && stream.audioLocale == null)
+                    val trackName = if (isOrig && !rawName.contains("original", ignoreCase = true)) {
+                        "$rawName (Original)"
+                    } else rawName
                     val codecName = stream.codec.orEmpty().ifBlank { stream.format?.name.orEmpty() }
                     val br = stream.averageBitrate.takeIf { it > 0 } ?: 128
                     AudioTrackOption(
@@ -185,18 +212,24 @@ object NewPipeEngine {
                         label = "$trackName (${br} kbps)",
                         bitrate = br,
                         codec = codecName,
-                        url = streamUrl
+                        url = streamUrl,
+                        isOriginal = isOrig
                     )
                 }
                 .groupBy { it.label.substringBefore(" (") }
                 .values
                 .map { group ->
                     group.sortedWith(
-                        compareByDescending<AudioTrackOption> { it.codec.contains("mp4a", ignoreCase = true) }
+                        compareByDescending<AudioTrackOption> { it.isOriginal }
+                            .thenByDescending { it.codec.contains("mp4a", ignoreCase = true) }
                             .thenByDescending { it.bitrate }
                     ).first()
                 }
-                .sortedByDescending { it.bitrate }
+                .sortedWith(
+                    compareByDescending<AudioTrackOption> { it.isOriginal }
+                        .thenByDescending { it.label.startsWith("English", ignoreCase = true) }
+                        .thenByDescending { it.bitrate }
+                )
 
             val captions = info.subtitles.orEmpty()
                 .mapNotNull { sub ->
