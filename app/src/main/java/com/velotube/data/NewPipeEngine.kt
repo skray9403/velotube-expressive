@@ -28,7 +28,8 @@ data class VideoQualityOption(
     val codec: String,
     val url: String,
     val isMuxed: Boolean = false,
-    val isPremiumEnhanced: Boolean = false
+    val isPremiumEnhanced: Boolean = false,
+    val isHdr: Boolean = false
 ) {
     val codecFamily: String
         get() = when {
@@ -86,7 +87,8 @@ data class ExtractedPlayback(
             "H264", "H.264" -> videoQualities.filter { it.codecFamily == "H.264" }.ifEmpty { videoQualities }
             else -> videoQualities
         }
-        return pool.firstOrNull { it.isPremiumEnhanced }
+        return pool.firstOrNull { it.isHdr && it.height >= 1080 }
+            ?: pool.firstOrNull { it.isPremiumEnhanced }
             ?: pool.firstOrNull { it.height == 1080 }
             ?: pool.firstOrNull { it.height == 1440 }
             ?: pool.firstOrNull { it.height == 720 }
@@ -100,6 +102,10 @@ data class ExtractedPlayback(
 object NewPipeEngine {
 
     private const val TAG = "VeloTubeNewPipe"
+    private val HDR_ITAGS = setOf(
+        330, 331, 332, 333, 334, 335, 336, 337, // VP9.2 10-bit HDR
+        694, 695, 696, 697, 698, 699, 700, 701, 702 // AV1 10-bit HDR
+    )
     private const val BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 15; Pixel 8a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
 
@@ -139,13 +145,19 @@ object NewPipeEngine {
                     val isPremium = itag == 616 || itag == 356
                     val fps = stream.fps.takeIf { it > 0 } ?: 30
                     val codecName = stream.codec.orEmpty().ifBlank { stream.format?.name.orEmpty() }
+                    val isHdr = itag in HDR_ITAGS ||
+                        codecName.contains("vp09.02", ignoreCase = true) ||
+                        codecName.contains(".10.", ignoreCase = true) ||
+                        codecName.contains("hdr", ignoreCase = true) ||
+                        res.contains("HDR", ignoreCase = true)
+                    val baseRes = if (fps >= 50 && !res.contains("60")) "${res}${fps}" else res
                     val displayLabel = when {
-                        isPremium -> "1080p Premium · Enhanced bitrate"
-                        fps >= 50 && !res.contains("60") -> "${res}${fps}"
-                        else -> res
+                        isPremium -> "1080p Premium"
+                        isHdr && !baseRes.contains("HDR", ignoreCase = true) -> "$baseRes HDR"
+                        else -> baseRes
                     }
                     VideoQualityOption(
-                        id = "vo_${itag}_${res}_${fps}",
+                        id = "vo_${itag}_${res}_${fps}_${if (isHdr) "hdr" else "sdr"}",
                         label = displayLabel,
                         height = stream.height.takeIf { it > 0 } ?: parseHeight(res),
                         fps = fps,
@@ -153,7 +165,8 @@ object NewPipeEngine {
                         codec = codecName,
                         url = streamUrl,
                         isMuxed = false,
-                        isPremiumEnhanced = isPremium
+                        isPremiumEnhanced = isPremium,
+                        isHdr = isHdr
                     )
                 }
 
@@ -177,7 +190,7 @@ object NewPipeEngine {
 
             // Preserve AV1, VP9, and H.264 variants per resolution so AV1 streaming is selectable
             val allQualities = (videoOnly + muxed)
-                .groupBy { "${it.label}_${it.codecFamily}" }
+                .groupBy { "${it.label}_${it.codecFamily}_${it.isHdr}" }
                 .values
                 .map { group ->
                     group.sortedWith(
@@ -188,6 +201,7 @@ object NewPipeEngine {
                 }
                 .sortedWith(
                     compareByDescending<VideoQualityOption> { it.height }
+                        .thenByDescending { it.isHdr }
                         .thenByDescending { it.isPremiumEnhanced }
                         .thenByDescending { it.fps }
                         .thenBy { when (it.codecFamily) { "AV1" -> 0; "VP9" -> 1; "H.264" -> 2; else -> 3 } }

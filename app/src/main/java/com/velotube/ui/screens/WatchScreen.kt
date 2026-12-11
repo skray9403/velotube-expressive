@@ -6,11 +6,19 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.audiofx.LoudnessEnhancer
 import android.util.Log
-import android.view.TextureView
+import android.view.SurfaceView
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.composed
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -97,6 +105,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -143,6 +152,32 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private const val PLAYER_TAG = "VeloTubePlayer"
+
+private fun projectMomentum(velocityPxPerSec: Float, decelRate: Float = 0.992f): Float {
+    return (velocityPxPerSec / 1000f) * decelRate / (1f - decelRate)
+}
+
+private fun Modifier.tactilePress(pressedScale: Float = 0.95f): Modifier = composed {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 900f),
+        label = "tactileScale"
+    )
+    this
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    pressed = event.changes.any { it.pressed }
+                }
+            }
+        }
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+}
 
 private enum class PipCorner {
     TOP_START,
@@ -380,8 +415,10 @@ fun PersistentYouTubePlayerOverlay(
         }
 
         val codecPref = state.settings.preferredVideoCodec
+        val hasHdrStream = playback.videoQualities.any { it.isHdr }
         val useAdaptiveHls = state.selectedQualityId == null &&
             codecPref == VideoCodecPreference.AUTO &&
+            !hasHdrStream &&
             !playback.hlsUrl.isNullOrBlank()
         val mediaSource = if (useAdaptiveHls) {
             Log.i(PLAYER_TAG, "Loading HLS stream engine=${playback.engineName} id=${playback.videoId}")
@@ -482,15 +519,20 @@ fun PersistentYouTubePlayerOverlay(
         }
     }
 
-    // Smooth entrance spring when opening the player overlay (eliminates hard cut)
+    val haptics = LocalHapticFeedback.current
+    // Calibrated snappy springs (apple-design: crisp critically-damped UI + slight bounce only on momentum flicks)
+    val snappyUiSpring = remember { spring<Float>(dampingRatio = 0.94f, stiffness = 680f) }
+    val flingSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 520f) }
+
+    // Smooth snappy entrance when opening the player overlay
     val entryProgress = remember { Animatable(0f) }
-    val spatialSpring = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     LaunchedEffect(Unit) {
-        entryProgress.animateTo(1f, animationSpec = spatialSpring)
+        entryProgress.animateTo(1f, animationSpec = snappyUiSpring)
     }
 
     // 1:1 finger-tracked morphing progress: 0f = Expanded Watch, 1f = Floating 16:9 PiP
     val collapseProgress = remember { Animatable(if (state.isPlayerExpanded) 0f else 1f) }
+    var gestureTarget by remember { mutableStateOf<Float?>(null) }
 
     // 4-corner 2D magnetic PiP docking state
     var pipCorner by remember { mutableStateOf(PipCorner.BOTTOM_END) }
@@ -501,7 +543,12 @@ fun PersistentYouTubePlayerOverlay(
     LaunchedEffect(state.isPlayerExpanded, state.isFullscreen) {
         val target = if (state.isPlayerExpanded || state.isFullscreen) 0f else 1f
         if (target == 1f) pipControlsVisible = true
-        collapseProgress.animateTo(target, animationSpec = spatialSpring)
+        // Never clobber an in-flight velocity-carried gesture spring!
+        if (gestureTarget == target) {
+            gestureTarget = null
+        } else {
+            collapseProgress.animateTo(target, animationSpec = snappyUiSpring)
+        }
     }
 
     LaunchedEffect(pipControlsVisible, state.isPlaying, state.isPlayerExpanded) {
@@ -716,11 +763,11 @@ fun PersistentYouTubePlayerOverlay(
                                     val vel = tracker.calculateVelocity()
                                     val curX = with(density) { targetPipX.toPx() } + pipDragX.value
                                     val curY = with(density) { targetPipY.toPx() } + pipDragY.value
-                                    val projX = curX + vel.x * 0.14f
-                                    val projY = curY + vel.y * 0.14f
+                                    val projX = curX + projectMomentum(vel.x)
+                                    val projY = curY + projectMomentum(vel.y)
 
-                                    // Fling off bottom edge dismisses PiP cleanly
-                                    if (projY > pipBottomYPx + 180f && vel.y > 450f) {
+                                    if (projY > pipBottomYPx + 160f && vel.y > 420f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onDismiss()
                                         return@detectDragGestures
                                     }
@@ -738,18 +785,19 @@ fun PersistentYouTubePlayerOverlay(
                                     val deltaX = curX - nextX
                                     val deltaY = curY - nextY
                                     pipCorner = nextCorner
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
                                         pipDragX.snapTo(deltaX)
-                                        pipDragX.animateTo(0f, initialVelocity = vel.x, animationSpec = spatialSpring)
+                                        pipDragX.animateTo(0f, initialVelocity = vel.x, animationSpec = flingSpring)
                                     }
                                     scope.launch {
                                         pipDragY.snapTo(deltaY)
-                                        pipDragY.animateTo(0f, initialVelocity = vel.y, animationSpec = spatialSpring)
+                                        pipDragY.animateTo(0f, initialVelocity = vel.y, animationSpec = flingSpring)
                                     }
                                 },
                                 onDragCancel = {
-                                    scope.launch { pipDragX.animateTo(0f, animationSpec = spatialSpring) }
-                                    scope.launch { pipDragY.animateTo(0f, animationSpec = spatialSpring) }
+                                    scope.launch { pipDragX.animateTo(0f, animationSpec = snappyUiSpring) }
+                                    scope.launch { pipDragY.animateTo(0f, animationSpec = snappyUiSpring) }
                                 }
                             )
                         } else {
@@ -773,25 +821,32 @@ fun PersistentYouTubePlayerOverlay(
                                 },
                                 onDragEnd = {
                                     val velY = tracker.calculateVelocity().y
-                                    val normVel = (velY / dragRangePx).coerceIn(-6f, 6f)
+                                    val normVel = (velY / dragRangePx).coerceIn(-8f, 8f)
+                                    val projected = collapseProgress.value + projectMomentum(velY) / dragRangePx
                                     if (isScreenLocked) {
                                         // locked
                                     } else if (state.isFullscreen) {
-                                        if (totalDragY > 85f || velY > 750f) onSetFullscreen(false)
+                                        if (totalDragY > 80f || velY > 700f) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSetFullscreen(false)
+                                        }
                                     } else {
                                         when {
-                                            (totalDragY < -85f || velY < -850f) && collapseProgress.value < 0.08f -> {
+                                            (totalDragY < -80f || velY < -800f) && collapseProgress.value < 0.08f -> {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSetFullscreen(true)
                                             }
-                                            collapseProgress.value > 0.24f || velY > 650f || totalDragY > 120f -> {
+                                            projected > 0.34f || collapseProgress.value > 0.26f || velY > 580f -> {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                gestureTarget = 1f
                                                 scope.launch {
-                                                    collapseProgress.animateTo(1f, initialVelocity = normVel, animationSpec = spatialSpring)
+                                                    collapseProgress.animateTo(1f, initialVelocity = normVel, animationSpec = flingSpring)
                                                 }
                                                 onMinimize()
                                             }
                                             else -> {
                                                 scope.launch {
-                                                    collapseProgress.animateTo(0f, initialVelocity = normVel, animationSpec = spatialSpring)
+                                                    collapseProgress.animateTo(0f, initialVelocity = normVel, animationSpec = flingSpring)
                                                 }
                                             }
                                         }
@@ -799,7 +854,7 @@ fun PersistentYouTubePlayerOverlay(
                                 },
                                 onDragCancel = {
                                     val target = if (state.isPlayerExpanded || state.isFullscreen) 0f else 1f
-                                    scope.launch { collapseProgress.animateTo(target, animationSpec = spatialSpring) }
+                                    scope.launch { collapseProgress.animateTo(target, animationSpec = snappyUiSpring) }
                                 }
                             )
                         }
@@ -852,16 +907,19 @@ fun PersistentYouTubePlayerOverlay(
 
                     AndroidView(
                         factory = { ctx ->
-                            TextureView(ctx).apply {
-                                isOpaque = true
-                                exoPlayer.setVideoTextureView(this)
+                            SurfaceView(ctx).apply {
+                                exoPlayer.setVideoSurfaceView(this)
                             }
                         },
-                        update = { _ ->
-                            // Intentionally empty: NEVER re-bind setVideoTextureView on recomposition!
+                        update = { sv ->
+                            val wantOverlay = p > 0.5f
+                            if (sv.tag != wantOverlay) {
+                                sv.tag = wantOverlay
+                                sv.setZOrderMediaOverlay(wantOverlay)
+                            }
                         },
-                        onRelease = { tv ->
-                            exoPlayer.clearVideoTextureView(tv)
+                        onRelease = { sv ->
+                            exoPlayer.clearVideoSurfaceView(sv)
                         },
                         modifier = textureModifier
                     )
@@ -1137,7 +1195,7 @@ fun PersistentYouTubePlayerOverlay(
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     shape = RoundedCornerShape(playCorner),
-                                    modifier = Modifier.size(62.dp)
+                                    modifier = Modifier.size(62.dp).tactilePress(0.90f)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
@@ -1353,9 +1411,9 @@ fun PersistentYouTubePlayerOverlay(
         ModalBottomSheet(
             onDismissRequest = { activeSheetPage = PlayerSheetPage.NONE },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            containerColor = Color(0xFF1B1C20),
+            contentColor = Color.White,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             AnimatedContent(
                 targetState = activeSheetPage,
@@ -1587,7 +1645,8 @@ private fun WatchMetadataContent(
                 if (isSubscribed) {
                     FilledTonalButton(
                         onClick = { onToggleSubscribe(channel.id) },
-                        shape = RoundedCornerShape(999.dp)
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.tactilePress(0.93f)
                     ) {
                         Text("Subscribed")
                     }
@@ -1595,6 +1654,7 @@ private fun WatchMetadataContent(
                     Button(
                         onClick = { onToggleSubscribe(channel.id) },
                         shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.tactilePress(0.93f),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -1622,6 +1682,7 @@ private fun WatchMetadataContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
+                                    .tactilePress(0.92f)
                                     .clip(RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp))
                                     .clickable { onToggleLike(video.id) }
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -1648,6 +1709,7 @@ private fun WatchMetadataContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
+                                    .tactilePress(0.92f)
                                     .clip(RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp))
                                     .clickable { onToggleDislike(video.id) }
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -1673,6 +1735,7 @@ private fun WatchMetadataContent(
                 item(key = "watch_later") {
                     FilledTonalIconButton(
                         onClick = { onToggleWatchLater(video.id) },
+                        modifier = Modifier.tactilePress(0.90f),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = if (isWatchLater) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = if (isWatchLater) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
@@ -1688,6 +1751,7 @@ private fun WatchMetadataContent(
                 item(key = "save") {
                     FilledTonalIconButton(
                         onClick = { onOpenPlaylistMenu(video.id) },
+                        modifier = Modifier.tactilePress(0.90f),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface
@@ -1703,6 +1767,7 @@ private fun WatchMetadataContent(
                 item(key = "share") {
                     FilledTonalIconButton(
                         onClick = { onShareVideo(video.id) },
+                        modifier = Modifier.tactilePress(0.90f),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface
@@ -1725,6 +1790,7 @@ private fun WatchMetadataContent(
                 shape = RoundedCornerShape(22.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tactilePress(0.98f)
                     .clip(RoundedCornerShape(22.dp))
                     .clickable(onClick = onOpenComments)
             ) {
@@ -1766,6 +1832,7 @@ private fun WatchMetadataContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .tactilePress(0.97f)
                     .clip(RoundedCornerShape(16.dp))
                     .clickable { onOpenVideo(nextVideo.id) }
                     .padding(vertical = 4.dp)
@@ -1987,6 +2054,7 @@ private fun QualityPickerSheet(
                     title = q.label,
                     subtitle = sub,
                     badge = when {
+                        q.isHdr -> "HDR"
                         q.isPremiumEnhanced -> "Premium"
                         q.codecFamily == "AV1" -> "AV1"
                         q.codecFamily == "VP9" -> "VP9"
@@ -2012,9 +2080,9 @@ private fun QualityPickerSheet(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
-                        text = "Have YouTube Premium? Sign in to unlock 1080p Enhanced bitrate.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        text = "1080p Premium",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = onOpenPremiumSignIn) {
@@ -2246,64 +2314,62 @@ private fun PlayerSettingActionRow(
     showChevron: Boolean = true,
     onClick: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(18.dp),
+    val haptics = LocalHapticFeedback.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .tactilePress(0.98f)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(22.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            if (badgeText != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-            if (trailingValue != null) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = Color.White,
+            modifier = Modifier.weight(1f)
+        )
+        if (badgeText != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(999.dp)
+            ) {
                 Text(
-                    text = trailingValue,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                 )
             }
-            if (showChevron) {
-                Icon(
-                    imageVector = VeloIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+        }
+        if (trailingValue != null) {
+            Text(
+                text = trailingValue,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.65f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = VeloIcons.ChevronRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.55f),
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -2315,36 +2381,40 @@ private fun PlayerSettingToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(18.dp),
+    val haptics = LocalHapticFeedback.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable { onCheckedChange(!checked) }
+            .tactilePress(0.98f)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(!checked)
+            }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(22.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f)
-            )
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = Color.White,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(it)
+            }
+        )
     }
 }
 
@@ -2356,66 +2426,65 @@ private fun SelectionRow(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(16.dp),
+    val haptics = LocalHapticFeedback.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .tactilePress(0.98f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+        Column(
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+            modifier = Modifier.weight(1f)
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.weight(1f)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (badge != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = Color.White
+                )
+                if (badge != null) {
+                    Surface(
+                        color = if (badge == "HDR") Color(0xFFF59E0B) else MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (badge == "HDR") Color.Black else MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
                     }
                 }
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
-            if (selected) {
-                Icon(
-                    imageVector = VeloIcons.Check,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.6f)
                 )
             }
+        }
+        if (selected) {
+            Icon(
+                imageVector = VeloIcons.Check,
+                contentDescription = "Selected",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
