@@ -353,6 +353,15 @@ fun SettingsScreen(
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(http3CronetPrewarm = checked) }
                     },
+                    position = SegmentPosition.MIDDLE
+                )
+                SegmentedToggleRow(
+                    title = "Match display refresh rate",
+                    supportingText = "Snap screen Hz to an integer multiple of video fps",
+                    checked = settings.matchDisplayRefreshRate,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(matchDisplayRefreshRate = checked) }
+                    },
                     position = SegmentPosition.BOTTOM
                 )
             }

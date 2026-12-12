@@ -291,6 +291,7 @@ fun PersistentYouTubePlayerOverlay(
     var videoHeightPx by remember { mutableIntStateOf(0) }
     var videoFps by remember { mutableFloatStateOf(0f) }
     var selectedQualityFps by remember { mutableIntStateOf(0) }
+    var videoSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
     var forceSafeFallback by remember { mutableStateOf(false) }
     var activeVideoCodec by remember { mutableStateOf("") }
     var activeVideoBitrateBps by remember { mutableIntStateOf(0) }
@@ -677,17 +678,86 @@ fun PersistentYouTubePlayerOverlay(
         }
     }
 
-    // Judder-free 24fps/30fps/60fps cadence: prefer 120Hz integer multiple during 24fps cinema playback
-    DisposableEffect(activity, videoFps, state.isPlaying) {
+    // Seamless integer-multiple display refresh rate matching (24/25/30/50/60fps -> exact multiple Hz)
+    DisposableEffect(
+        activity,
+        videoFps,
+        selectedQualityFps,
+        state.isPlaying,
+        state.isFullscreen,
+        controlsVisible,
+        state.settings.matchDisplayRefreshRate,
+        videoSurfaceView
+    ) {
+        val enabled = state.settings.matchDisplayRefreshRate
+        exoPlayer.videoChangeFrameRateStrategy = if (enabled) {
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+        } else {
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+        }
         val window = activity?.window
+        val effectiveFps = videoFps.takeIf { it > 1f } ?: selectedQualityFps.toFloat()
+        val surface = videoSurfaceView?.holder?.surface
+
         if (window != null) {
+            val targetHz = if (enabled && state.isPlaying && effectiveFps >= 15f) {
+                val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    activity.display
+                } else {
+                    @Suppress("DEPRECATION")
+                    activity.windowManager.defaultDisplay
+                }
+                val currentMode = display?.mode
+                val supportedRates = display?.supportedModes
+                    ?.filter {
+                        currentMode == null ||
+                            (it.physicalWidth == currentMode.physicalWidth &&
+                                it.physicalHeight == currentMode.physicalHeight)
+                    }
+                    ?.map { it.refreshRate }
+                    ?.distinct()
+                    ?.sorted()
+                    .orEmpty()
+
+                val integerMultiples = supportedRates.filter { hz ->
+                    val mult = kotlin.math.round(hz / effectiveFps)
+                    mult >= 1f && kotlin.math.abs(hz - mult * effectiveFps) <= 0.45f
+                }
+
+                // Fullscreen with hidden controls: lowest integer multiple >= 48Hz (e.g. 60fps->60Hz, 30fps->60Hz, 24fps->48/96/120Hz)
+                // Portrait or visible UI controls: highest integer multiple (e.g. 120Hz) for smooth scrolling/gestures
+                val chosen = if (state.isFullscreen && !controlsVisible) {
+                    integerMultiples.firstOrNull { it >= 48f } ?: integerMultiples.firstOrNull() ?: 0f
+                } else {
+                    integerMultiples.lastOrNull() ?: 0f
+                }
+                Log.i(
+                    PLAYER_TAG,
+                    "CADENCE_SYNC enabled=$enabled videoFps=$effectiveFps fullscreen=${state.isFullscreen} controls=$controlsVisible supportedHz=$supportedRates targetHz=$chosen"
+                )
+                chosen
+            } else {
+                0f
+            }
+
             val lp = window.attributes
-            val wants120ForCinema = state.isPlaying && videoFps in 23.0f..25.5f
-            val targetHz = if (wants120ForCinema) 120f else 0f
             if (lp.preferredRefreshRate != targetHz) {
                 lp.preferredRefreshRate = targetHz
                 window.attributes = lp
-                Log.i(PLAYER_TAG, "CADENCE_SYNC videoFps=$videoFps preferredRefreshRate=$targetHz")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && surface != null && surface.isValid) {
+                runCatching {
+                    val surfaceFps = if (enabled && state.isPlaying && effectiveFps >= 15f) effectiveFps else 0f
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        surface.setFrameRate(
+                            surfaceFps,
+                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                        )
+                    } else {
+                        surface.setFrameRate(surfaceFps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                    }
+                }
             }
         }
         onDispose {
@@ -695,6 +765,11 @@ fun PersistentYouTubePlayerOverlay(
                 val lp = window.attributes
                 lp.preferredRefreshRate = 0f
                 window.attributes = lp
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && surface != null && surface.isValid) {
+                runCatching {
+                    surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
             }
         }
     }
@@ -1238,6 +1313,7 @@ fun PersistentYouTubePlayerOverlay(
                     AndroidView(
                         factory = { ctx ->
                             SurfaceView(ctx).apply {
+                                videoSurfaceView = this
                                 exoPlayer.setVideoSurfaceView(this)
                             }
                         },
@@ -1249,6 +1325,7 @@ fun PersistentYouTubePlayerOverlay(
                             }
                         },
                         onRelease = { sv ->
+                            if (videoSurfaceView === sv) videoSurfaceView = null
                             exoPlayer.clearVideoSurfaceView(sv)
                         },
                         modifier = textureModifier
