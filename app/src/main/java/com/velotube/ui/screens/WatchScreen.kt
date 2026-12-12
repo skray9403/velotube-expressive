@@ -125,6 +125,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -271,15 +272,33 @@ fun PersistentYouTubePlayerOverlay(
             .build()
     }
 
-    var isVideoReady by remember(video.id) { mutableStateOf(false) }
-    var isBuffering by remember(video.id) { mutableStateOf(true) }
-    var playerError by remember(video.id) { mutableStateOf<String?>(null) }
-    var livePositionMs by remember(video.id) { mutableLongStateOf(0L) }
-    var liveDurationMs by remember(video.id) { mutableLongStateOf(video.durationSec * 1000L) }
-    var videoAspectRatio by remember(video.id) { mutableFloatStateOf(16f / 9f) }
-    var videoWidthPx by remember(video.id) { mutableIntStateOf(0) }
-    var videoHeightPx by remember(video.id) { mutableIntStateOf(0) }
-    var videoFps by remember(video.id) { mutableFloatStateOf(0f) }
+    // IMPORTANT: Keep player state holders unkeyed (remember, NOT remember(video.id))
+    // because exoPlayer and its Player.Listener live across video switches!
+    // Keying them on video.id caused stale closures where Video #2's onRenderedFirstFrame /
+    // onVideoSizeChanged / onPlaybackStateChanged mutated Video #1's orphaned states.
+    var isVideoReady by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var playerError by remember { mutableStateOf<String?>(null) }
+    var livePositionMs by remember { mutableLongStateOf(0L) }
+    var liveDurationMs by remember { mutableLongStateOf(video.durationSec * 1000L) }
+    var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
+    var videoWidthPx by remember { mutableIntStateOf(0) }
+    var videoHeightPx by remember { mutableIntStateOf(0) }
+    var videoFps by remember { mutableFloatStateOf(0f) }
+    var forceSafeFallback by remember { mutableStateOf(false) }
+
+    LaunchedEffect(video.id) {
+        isVideoReady = false
+        isBuffering = true
+        playerError = null
+        livePositionMs = 0L
+        liveDurationMs = video.durationSec * 1000L
+        videoAspectRatio = 16f / 9f
+        videoWidthPx = 0
+        videoHeightPx = 0
+        videoFps = 0f
+        forceSafeFallback = false
+    }
     var fillFullscreen by remember { mutableStateOf(false) }
     var isScreenLocked by remember { mutableStateOf(false) }
     var showUnlockHint by remember { mutableStateOf(false) }
@@ -287,6 +306,7 @@ fun PersistentYouTubePlayerOverlay(
     var showCommentsSheet by remember { mutableStateOf(false) }
     var lastLoadedVideoId by remember { mutableStateOf<String?>(null) }
 
+    val latestVideoId by rememberUpdatedState(video.id)
     val latestAutoplay by rememberUpdatedState(state.autoplayEnabled)
     val latestLoop by rememberUpdatedState(state.loopVideo)
     val latestOnPlayNext by rememberUpdatedState(onPlayNext)
@@ -330,10 +350,18 @@ fun PersistentYouTubePlayerOverlay(
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
-                Log.i(PLAYER_TAG, "FIRST_FRAME_RENDERED videoId=${video.id}")
+                Log.i(PLAYER_TAG, "FIRST_FRAME_RENDERED videoId=$latestVideoId")
                 isVideoReady = true
                 isBuffering = false
                 playerError = null
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                if (videoGroups.isNotEmpty() && videoGroups.none { it.isSupported } && !forceSafeFallback) {
+                    Log.w(PLAYER_TAG, "UNSUPPORTED_VIDEO_TRACK videoId=$latestVideoId -> falling back to safe 1080p/HLS")
+                    forceSafeFallback = true
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -381,7 +409,8 @@ fun PersistentYouTubePlayerOverlay(
         playback?.engineName,
         state.selectedQualityId,
         state.selectedAudioTrackId,
-        state.settings.preferredVideoCodec
+        state.settings.preferredVideoCodec,
+        forceSafeFallback
     ) {
         if (playback == null) {
             exoPlayer.stop()
@@ -416,19 +445,26 @@ fun PersistentYouTubePlayerOverlay(
         }
 
         val codecPref = state.settings.preferredVideoCodec
-        val hasHdrStream = playback.videoQualities.any { it.isHdr }
-        val useAdaptiveHls = state.selectedQualityId == null &&
-            codecPref == VideoCodecPreference.AUTO &&
-            !hasHdrStream &&
-            !playback.hlsUrl.isNullOrBlank()
+        val hasHdrStream = playback.videoQualities.any { it.isHdr && it.height in 1080..2160 }
+        val useAdaptiveHls = (forceSafeFallback && !playback.hlsUrl.isNullOrBlank()) ||
+            (state.selectedQualityId == null &&
+                codecPref == VideoCodecPreference.AUTO &&
+                !hasHdrStream &&
+                !playback.hlsUrl.isNullOrBlank())
         val mediaSource = if (useAdaptiveHls) {
-            Log.i(PLAYER_TAG, "Loading HLS stream engine=${playback.engineName} id=${playback.videoId}")
+            Log.i(PLAYER_TAG, "Loading HLS stream engine=${playback.engineName} id=${playback.videoId} fallback=$forceSafeFallback")
             HlsMediaSource.Factory(dataSourceFactory)
                 .setAllowChunklessPreparation(true)
                 .createMediaSource(MediaItem.fromUri(playback.hlsUrl!!))
         } else {
-            val selectedQuality = playback.videoQualities.firstOrNull { it.id == state.selectedQualityId }
-                ?: playback.defaultQualityFor(codecPref.name)
+            val selectedQuality = if (forceSafeFallback) {
+                playback.videoQualities.firstOrNull { !it.isHdr && it.height <= 1080 && it.codecFamily != "AV1" }
+                    ?: playback.videoQualities.firstOrNull { !it.isHdr && it.height <= 1080 }
+                    ?: playback.defaultQualityFor(codecPref.name)
+            } else {
+                playback.videoQualities.firstOrNull { it.id == state.selectedQualityId }
+                    ?: playback.defaultQualityFor(codecPref.name)
+            }
             val selectedAudio = playback.audioTracks.firstOrNull { it.id == state.selectedAudioTrackId }
                 ?: playback.defaultAudio
 
@@ -488,6 +524,19 @@ fun PersistentYouTubePlayerOverlay(
                 liveDurationMs = dur
                 if (dur > 0L && exoPlayer.isPlaying) {
                     onLiveProgress(video.id, (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+                    // Self-healing guard: never stay stuck on thumbnail/spinner while audio is playing
+                    if (!isVideoReady && pos > 1_200L) {
+                        val vs = exoPlayer.videoSize
+                        if (vs.width > 0 && vs.height > 0) {
+                            videoWidthPx = vs.width
+                            videoHeightPx = vs.height
+                            isVideoReady = true
+                            isBuffering = false
+                        } else if (pos > 2_500L && !forceSafeFallback) {
+                            Log.w(PLAYER_TAG, "AUTO_FALLBACK_NO_VIDEO videoId=${video.id} pos=${pos}ms")
+                            forceSafeFallback = true
+                        }
+                    }
                 }
                 tickCount++
                 if (tickCount % 8 == 0 && exoPlayer.isPlaying) {

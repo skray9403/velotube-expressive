@@ -94,11 +94,13 @@ data class ExtractedPlayback(
             "H264", "H.264" -> videoQualities.filter { it.codecFamily == "H.264" }.ifEmpty { videoQualities }
             else -> videoQualities
         }
-        return pool.firstOrNull { it.isHdr && it.height >= 1080 }
+        return pool.firstOrNull { it.isHdr && it.height in 1080..2160 }
             ?: pool.firstOrNull { it.isPremiumEnhanced }
             ?: pool.firstOrNull { it.height == 1080 }
             ?: pool.firstOrNull { it.height == 1440 }
+            ?: pool.firstOrNull { it.height == 2160 }
             ?: pool.firstOrNull { it.height == 720 }
+            ?: pool.firstOrNull { it.height <= 2160 }
             ?: pool.firstOrNull()
     }
 
