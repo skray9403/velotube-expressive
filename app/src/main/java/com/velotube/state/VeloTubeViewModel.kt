@@ -1,5 +1,6 @@
 package com.velotube.state
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.velotube.data.NewPipeEngine
@@ -112,8 +113,12 @@ class VeloTubeViewModel : ViewModel() {
     fun openVideo(videoId: String) {
         val stateNow = _uiState.value
         val alreadyActive = stateNow.activeVideoId == videoId && stateNow.extractedPlayback?.videoId == videoId
+        val cachedPlayback = if (alreadyActive) stateNow.extractedPlayback else NewPipeEngine.getCached(videoId)
+        val hasInstantStream = cachedPlayback != null
         val targetVideo = stateNow.videos.firstOrNull { it.id == videoId }
             ?: stateNow.remoteSearchResults.firstOrNull { it.id == videoId }
+
+        Log.i("VeloTubePlayer", "TAP_TO_OPEN videoId=$videoId cacheHit=$hasInstantStream")
 
         _uiState.update { state ->
             val mergedVideos = if (targetVideo != null && state.videos.none { it.id == videoId }) {
@@ -126,11 +131,11 @@ class VeloTubeViewModel : ViewModel() {
                 activeVideoId = videoId,
                 isPlayerExpanded = true,
                 isPlaying = true,
-                isLoadingStream = if (alreadyActive) false else (targetVideo?.isRealYouTube == true),
+                isLoadingStream = if (hasInstantStream) false else (targetVideo?.isRealYouTube == true),
                 streamError = null,
-                extractedPlayback = if (alreadyActive) state.extractedPlayback else null,
+                extractedPlayback = cachedPlayback,
                 selectedQualityId = if (alreadyActive) state.selectedQualityId else null,
-                selectedAudioTrackId = if (alreadyActive) state.selectedAudioTrackId else null,
+                selectedAudioTrackId = if (alreadyActive) state.selectedAudioTrackId else cachedPlayback?.defaultAudio?.id,
                 selectedCaptionId = if (alreadyActive) state.selectedCaptionId else null,
                 contextMenuVideoId = null,
                 isFullscreen = false
@@ -139,7 +144,7 @@ class VeloTubeViewModel : ViewModel() {
 
         if (targetVideo != null && targetVideo.isRealYouTube) {
             playbackJob?.cancel()
-            if (!alreadyActive) {
+            if (!hasInstantStream) {
                 streamJob?.cancel()
                 streamJob = viewModelScope.launch {
                     val extracted = NewPipeEngine.extractPlayback(targetVideo.id)
@@ -439,6 +444,14 @@ class VeloTubeViewModel : ViewModel() {
                     isSyncing = false,
                     lastSyncedLabel = if (liveVideos.isNotEmpty()) "Live" else "Synced"
                 )
+            }
+            if (liveVideos.isNotEmpty() && _uiState.value.settings.http3CronetPrewarm) {
+                // Pre-warm NewPipeExtractor + Rhino JS and pre-extract top 3 feed videos in parallel
+                liveVideos.filter { it.isRealYouTube }.take(3).forEach { v ->
+                    viewModelScope.launch {
+                        NewPipeEngine.prefetch(v.id)
+                    }
+                }
             }
             if (!silent) {
                 emitMessage(if (liveVideos.isNotEmpty()) "Synced ${liveVideos.size} YouTube uploads" else "Using cached library")

@@ -17,6 +17,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Request as OkRequest
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 @Immutable
 data class VideoQualityOption(
@@ -110,6 +117,23 @@ object NewPipeEngine {
         "Mozilla/5.0 (Linux; Android 15; Pixel 8a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
 
     private val initialized = AtomicBoolean(false)
+    private const val CACHE_TTL_MS = 20 * 60 * 1000L
+
+    private data class CachedEntry(val playback: ExtractedPlayback, val timestampMs: Long)
+    private val playbackCache = ConcurrentHashMap<String, CachedEntry>()
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<ExtractedPlayback?>>()
+
+    // Shared HTTP/2 connection pool reused across NewPipe extraction AND ExoPlayer streaming
+    val sharedOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     @Volatile
     var youtubeCookies: String? = null
@@ -117,6 +141,21 @@ object NewPipeEngine {
 
     fun setYouTubeCookies(cookies: String?) {
         youtubeCookies = cookies?.takeIf { it.isNotBlank() }
+        playbackCache.clear()
+    }
+
+    fun getCached(videoId: String): ExtractedPlayback? {
+        val entry = playbackCache[videoId] ?: return null
+        if (System.currentTimeMillis() - entry.timestampMs > CACHE_TTL_MS) {
+            playbackCache.remove(videoId)
+            return null
+        }
+        return entry.playback
+    }
+
+    suspend fun prefetch(videoId: String) {
+        if (getCached(videoId) != null || inFlight.containsKey(videoId)) return
+        extractPlayback(videoId)
     }
 
     val isSignedInWithPremiumCookies: Boolean
@@ -129,7 +168,30 @@ object NewPipeEngine {
         }
     }
 
-    suspend fun extractPlayback(videoId: String): ExtractedPlayback? = withContext(Dispatchers.IO) {
+    suspend fun extractPlayback(videoId: String): ExtractedPlayback? {
+        getCached(videoId)?.let { return it }
+        inFlight[videoId]?.let { return it.await() }
+
+        val deferred = CompletableDeferred<ExtractedPlayback?>()
+        val existing = inFlight.putIfAbsent(videoId, deferred)
+        if (existing != null) return existing.await()
+
+        return try {
+            val result = extractPlaybackUncached(videoId)
+            if (result != null) {
+                playbackCache[videoId] = CachedEntry(result, System.currentTimeMillis())
+            }
+            deferred.complete(result)
+            result
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            null
+        } finally {
+            inFlight.remove(videoId)
+        }
+    }
+
+    private suspend fun extractPlaybackUncached(videoId: String): ExtractedPlayback? = withContext(Dispatchers.IO) {
         ensureInitialized()
         try {
             val url = "https://www.youtube.com/watch?v=$videoId"
@@ -327,50 +389,42 @@ object NewPipeEngine {
 
     private object VeloTubeDownloader : Downloader() {
         override fun execute(request: Request): Response {
-            val conn = (URL(request.url()).openConnection() as HttpURLConnection).apply {
-                requestMethod = request.httpMethod()
-                connectTimeout = 15_000
-                readTimeout = 20_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", BROWSER_UA)
-            }
+            val builder = OkRequest.Builder()
+                .url(request.url())
+                .header("User-Agent", BROWSER_UA)
 
             request.headers().forEach { (key, values) ->
                 if (values.isNotEmpty()) {
-                    conn.setRequestProperty(key, values.joinToString(", "))
+                    builder.header(key, values.joinToString(", "))
                 }
             }
 
             // Attach signed-in YouTube Premium cookies + SAPISIDHASH if configured by user
             val cookies = youtubeCookies
             if (!cookies.isNullOrBlank() && request.url().contains("youtube.com")) {
-                conn.setRequestProperty("Cookie", cookies)
+                builder.header("Cookie", cookies)
                 buildSapisidHashHeader(cookies)?.let { authHeader ->
-                    conn.setRequestProperty("Authorization", authHeader)
-                    conn.setRequestProperty("Origin", "https://www.youtube.com")
+                    builder.header("Authorization", authHeader)
+                    builder.header("Origin", "https://www.youtube.com")
                 }
             }
 
             val bodyBytes = request.dataToSend()
-            if (bodyBytes != null && bodyBytes.isNotEmpty()) {
-                conn.doOutput = true
-                conn.outputStream.use { it.write(bodyBytes) }
+            val method = request.httpMethod()
+            when {
+                bodyBytes != null -> builder.method(method, bodyBytes.toRequestBody(null))
+                method == "POST" || method == "PUT" -> builder.method(method, ByteArray(0).toRequestBody(null))
+                else -> builder.method(method, null)
             }
 
-            return try {
-                val code = conn.responseCode
-                val msg = conn.responseMessage.orEmpty()
+            sharedOkHttpClient.newCall(builder.build()).execute().use { resp ->
+                val code = resp.code
                 if (code == 429) {
                     throw ReCaptchaException("reCaptcha Challenge requested", request.url())
                 }
-                val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-                val responseBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                val headers = conn.headerFields.filterKeys { it != null }
-                Response(code, msg, headers, responseBody, conn.url.toString())
-            } catch (e: IOException) {
-                throw e
-            } finally {
-                conn.disconnect()
+                val responseBody = resp.body?.string().orEmpty()
+                val headers = resp.headers.toMultimap()
+                return Response(code, resp.message, headers, responseBody, resp.request.url.toString())
             }
         }
 

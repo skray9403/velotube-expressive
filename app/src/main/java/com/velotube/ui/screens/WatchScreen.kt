@@ -128,7 +128,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -255,7 +255,7 @@ fun PersistentYouTubePlayerOverlay(
     // Single persistent ExoPlayer instance across Expanded Watch <-> Fullscreen <-> Floating PiP
     val exoPlayer = remember(context) {
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(4_000, 30_000, 1_500, 2_500)
+            .setBufferDurationsMs(2_500, 30_000, 350, 900)
             .build()
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
@@ -410,12 +410,9 @@ fun PersistentYouTubePlayerOverlay(
                 put("Origin", "https://www.youtube.com")
                 put("Referer", "https://www.youtube.com/")
             }
-            DefaultHttpDataSource.Factory()
+            OkHttpDataSource.Factory(NewPipeEngine.sharedOkHttpClient)
                 .setUserAgent(playback.userAgent)
                 .setDefaultRequestProperties(headers)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(12_000)
-                .setReadTimeoutMs(15_000)
         }
 
         val codecPref = state.settings.preferredVideoCodec
