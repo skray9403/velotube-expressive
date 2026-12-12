@@ -271,7 +271,7 @@ private fun RouteScaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            if (!state.isFullscreen) {
+            if (!state.isFullscreen && route !is VeloTubeRoute.Home && route !is VeloTubeRoute.Watch) {
                 VeloTubeTopBar(
                     route = route,
                     isSyncing = state.isSyncing,
@@ -329,6 +329,9 @@ private fun RouteScaffold(
                         onOpenVideo = viewModel::openVideo,
                         onOpenChannel = viewModel::openChannel,
                         onOpenVideoMenu = viewModel::openContextMenu,
+                        onCastClick = viewModel::notifyCastPrompt,
+                        onOpenSettings = { viewModel.navigateTo(VeloTubeRoute.Settings) },
+                        onOpenSearch = { viewModel.selectTopLevelTab(VeloTubeRoute.Search) },
                         modifier = contentModifier
                     )
                 }

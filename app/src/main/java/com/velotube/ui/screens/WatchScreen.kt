@@ -180,7 +180,7 @@ private fun Modifier.tactilePress(pressedScale: Float = 0.95f): Modifier = compo
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 900f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 1400f),
         label = "tactileScale"
     )
     this
@@ -706,8 +706,8 @@ fun PersistentYouTubePlayerOverlay(
 
     val haptics = LocalHapticFeedback.current
     // Calibrated snappy springs (apple-design: crisp critically-damped UI + slight bounce only on momentum flicks)
-    val snappyUiSpring = remember { spring<Float>(dampingRatio = 0.94f, stiffness = 680f) }
-    val flingSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 520f) }
+    val snappyUiSpring = remember { spring<Float>(dampingRatio = 0.95f, stiffness = 1080f) }
+    val flingSpring = remember { spring<Float>(dampingRatio = 0.88f, stiffness = 820f) }
 
     // Smooth snappy entrance when opening the player overlay
     val entryProgress = remember { Animatable(0f) }
@@ -840,7 +840,7 @@ fun PersistentYouTubePlayerOverlay(
             val pipEndXPx = with(density) { pipEndX.toPx() }
             val pipTopYPx = with(density) { pipTopY.toPx() }
             val pipBottomYPx = with(density) { pipBottomY.toPx() }
-            val entryRisePx = with(density) { 120.dp.toPx() }
+            val entryRisePx = with(density) { 56.dp.toPx() }
 
             // 1. Expanded Watch background + scrollable metadata (fades out cleanly as player morphs to PiP)
             if (!effectiveFullscreen && p < 0.99f) {
