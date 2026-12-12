@@ -447,9 +447,9 @@ class VeloTubeViewModel : ViewModel() {
             }
             if (liveVideos.isNotEmpty() && _uiState.value.settings.http3CronetPrewarm) {
                 // Pre-warm NewPipeExtractor + Rhino JS and pre-extract top 3 feed videos in parallel
-                liveVideos.filter { it.isRealYouTube }.take(3).forEach { v ->
+                liveVideos.filter { it.isRealYouTube }.take(3).forEachIndexed { index, v ->
                     viewModelScope.launch {
-                        NewPipeEngine.prefetch(v.id)
+                        NewPipeEngine.prefetch(v.id, warmBytes = index < 2)
                     }
                 }
             }

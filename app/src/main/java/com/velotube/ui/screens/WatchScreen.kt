@@ -269,8 +269,7 @@ fun PersistentYouTubePlayerOverlay(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
-    val progressMap by progressFlow.collectAsStateWithLifecycle()
-    val progress = progressMap[video.id] ?: video.initialProgress
+    // Avoid collecting progressFlow at the top of WatchScreen (was causing 386 UI frames/10s!)
 
     // Single persistent MediaSessionService-backed ExoPlayer (survives lock-screen, background audio & System PiP)
     val exoPlayer = remember(context) { VeloTubePlayerHost.getOrCreatePlayer(context) }
@@ -528,12 +527,8 @@ fun PersistentYouTubePlayerOverlay(
         }
 
         val codecPref = state.settings.preferredVideoCodec
-        val hasHdrStream = playback.videoQualities.any { it.isHdr && it.height in 1080..2160 }
         val useAdaptiveHls = (forceSafeFallback && !playback.hlsUrl.isNullOrBlank()) ||
-            (state.selectedQualityId == null &&
-                codecPref == VideoCodecPreference.AUTO &&
-                !hasHdrStream &&
-                !playback.hlsUrl.isNullOrBlank())
+            (playback.videoQualities.isEmpty() && !playback.hlsUrl.isNullOrBlank())
         val mediaMeta = MediaMetadata.Builder()
             .setTitle(video.title)
             .setArtist(channel?.name ?: "YouTube")
@@ -612,7 +607,21 @@ fun PersistentYouTubePlayerOverlay(
         exoPlayer.repeatMode = if (state.loopVideo) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
-    // Periodic progress ticker (every 250ms) + 2s diagnostic log for verification
+    var controlsVisible by remember { mutableStateOf(true) }
+    val latestControlsVisible by rememberUpdatedState(controlsVisible)
+    val latestStatsVisible by rememberUpdatedState(state.statsForNerds)
+    val latestIsScrubbing by rememberUpdatedState(isScrubbing)
+
+    // Immediately sync UI timestamp when controls or Stats for nerds become visible
+    LaunchedEffect(controlsVisible, state.statsForNerds) {
+        if (controlsVisible || state.statsForNerds) {
+            livePositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val d = exoPlayer.duration
+            if (d > 0L) liveDurationMs = d
+        }
+    }
+
+    // Periodic progress ticker: zero Compose state writes when controls & stats are hidden!
     LaunchedEffect(video.id, playback?.videoId) {
         var tickCount = 0
         while (true) {
@@ -620,10 +629,14 @@ fun PersistentYouTubePlayerOverlay(
             if (playback != null) {
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.takeIf { it > 0L } ?: (video.durationSec * 1000L)
-                livePositionMs = pos
-                liveDurationMs = dur
+                if (latestControlsVisible || latestStatsVisible || latestIsScrubbing) {
+                    livePositionMs = pos
+                    liveDurationMs = dur
+                }
                 if (dur > 0L && exoPlayer.isPlaying) {
-                    onLiveProgress(video.id, (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+                    if (tickCount % 12 == 0) {
+                        onLiveProgress(video.id, (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+                    }
                     // SponsorBlock auto-skip
                     if (state.settings.sponsorBlockAutoSkip && !isScrubbing && sponsorSegments.isNotEmpty()) {
                         val posSec = pos / 1000f
@@ -747,7 +760,6 @@ fun PersistentYouTubePlayerOverlay(
         }
     }
 
-    var controlsVisible by remember { mutableStateOf(true) }
     var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(controlsVisible, state.isPlaying, isScreenLocked, isScrubbing) {
@@ -772,6 +784,11 @@ fun PersistentYouTubePlayerOverlay(
     }
 
     val p = collapseProgress.value.coerceIn(0f, 1f)
+    val progress = if (liveDurationMs > 0L) {
+        (livePositionMs.toFloat() / liveDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        video.initialProgress
+    }
     val currentTimeSec = (livePositionMs / 1000L).toInt()
     val totalDurationSec = (liveDurationMs / 1000L).toInt().coerceAtLeast(video.durationSec)
     val currentChapter = remember(playback?.chapters, currentTimeSec) {

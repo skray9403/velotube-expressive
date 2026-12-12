@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.velotube.data.VeloTubeMediaCache
 import com.velotube.playback.VeloTubePlayerHost
 import com.velotube.ui.VeloTubeApp
 import com.velotube.ui.theme.VeloTubeExpressiveTheme
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VeloTubeMediaCache.init(applicationContext)
         // Enable 10-bit HDR output on HDR-capable OLED displays (Pixel 8a)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             window.colorMode = ActivityInfo.COLOR_MODE_HDR

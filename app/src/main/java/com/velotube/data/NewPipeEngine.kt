@@ -167,9 +167,22 @@ object NewPipeEngine {
         return entry.playback
     }
 
-    suspend fun prefetch(videoId: String) {
-        if (getCached(videoId) != null || inFlight.containsKey(videoId)) return
-        extractPlayback(videoId)
+    suspend fun prefetch(videoId: String, warmBytes: Boolean = false) {
+        val playback = getCached(videoId) ?: if (inFlight.containsKey(videoId)) {
+            inFlight[videoId]?.await()
+        } else {
+            extractPlayback(videoId)
+        }
+        if (warmBytes && playback != null) {
+            val vUrl = playback.defaultQuality?.url
+            val aUrl = playback.defaultAudio?.url
+            if (!vUrl.isNullOrBlank()) {
+                VeloTubeMediaCache.prefetchFirstBytes(vUrl, playback.userAgent, 512L * 1024L)
+            }
+            if (!aUrl.isNullOrBlank()) {
+                VeloTubeMediaCache.prefetchFirstBytes(aUrl, playback.userAgent, 128L * 1024L)
+            }
+        }
     }
 
     val isSignedInWithPremiumCookies: Boolean
