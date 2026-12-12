@@ -139,19 +139,24 @@ fun VeloTubeTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            color = extendedColors.brandRed,
-                            shape = RoundedCornerShape(9.dp),
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = VeloIcons.PlayArrow,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(extendedColors.brandRed, extendedColors.brandCoral)
+                                    )
                                 )
-                            }
+                                .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(10.dp))
+                        ) {
+                            Icon(
+                                imageVector = VeloIcons.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         Text(
                             text = "VeloTube",
@@ -430,8 +435,15 @@ fun ChannelAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(channel.accentColor.copy(alpha = 0.22f))
-            .border(1.dp, channel.accentColor.copy(alpha = 0.55f), CircleShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        channel.accentColor.copy(alpha = 0.85f),
+                        channel.accentColor.copy(alpha = 0.35f)
+                    )
+                )
+            )
+            .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape)
             .then(
                 if (onClick != null) {
                     Modifier
@@ -664,93 +676,131 @@ fun SubscriptionVideoCard(
 ) {
     val extendedColors = LocalVeloTubeColors.current
     val cardInteraction = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onVideoClick,
-        interactionSource = cardInteraction,
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .expressivePressScale(cardInteraction, 0.98f)
+            .expressivePressScale(cardInteraction, 0.982f)
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = null,
+                onClick = onVideoClick
+            )
     ) {
-        Column {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(14.dp))
+                .border(0.75.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+        ) {
+            VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
+
+            // Subtle bottom cinema vignette so duration pill and progress bar pop cleanly
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-            ) {
-                VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
+                    .height(54.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
+                        )
+                    )
+            )
 
+            if (video.is4kHdr) {
                 Surface(
-                    color = extendedColors.onDarkScrim,
-                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xB808080A),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.18f)),
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
+                        .align(Alignment.TopStart)
                         .padding(10.dp)
                 ) {
                     Text(
-                        text = video.durationFormatted,
+                        text = "4K HDR",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        color = Color(0xFFFDE68A),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp)
                     )
-                }
-                if (progress > 0.02f) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .background(Color.White.copy(alpha = 0.2f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                .height(3.dp)
-                                .background(extendedColors.brandRed)
-                        )
-                    }
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Surface(
+                color = Color(0xCC09090C),
+                shape = RoundedCornerShape(7.dp),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 14.dp)
+                    .align(Alignment.BottomEnd)
+                    .padding(9.dp)
             ) {
-                ChannelAvatar(
-                    channel = channel,
-                    size = 40.dp,
-                    onClick = onChannelClick
+                Text(
+                    text = video.durationFormatted,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                 )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            }
+
+            if (progress > 0.02f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.22f))
                 ) {
-                    Text(
-                        text = video.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${channel.name} · ${video.viewsLabel} · ${video.ageLabel}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .height(3.dp)
+                            .background(extendedColors.brandRed)
                     )
                 }
-                IconButton(onClick = onMenuClick) {
-                    Icon(
-                        imageVector = VeloIcons.MoreVert,
-                        contentDescription = "More options for ${video.title}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 0.dp, top = 11.dp, bottom = 2.dp)
+        ) {
+            ChannelAvatar(
+                channel = channel,
+                size = 38.dp,
+                onClick = onChannelClick
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${channel.name} · ${video.viewsLabel} · ${video.ageLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onMenuClick,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = VeloIcons.MoreVert,
+                    contentDescription = "More options for ${video.title}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
             }
         }
     }
@@ -1155,10 +1205,10 @@ fun VeloTubeBottomNavBar(
             }
     ) {
         Surface(
-            color = Color(0xEB17191E),
+            color = Color(0xF0121216),
             shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-            shadowElevation = 14.dp
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+            shadowElevation = 16.dp
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
