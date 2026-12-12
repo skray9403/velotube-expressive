@@ -120,7 +120,25 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.app.PictureInPictureParams
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.util.Rational
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.Format
+import androidx.media3.common.MediaMetadata
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.velotube.data.SponsorBlockClient
+import com.velotube.data.SponsorBlockSegment
+import com.velotube.data.VeloTubeMediaCache
+import com.velotube.playback.VeloTubePlayerHost
+import com.velotube.ui.components.StoryboardScrubPreview
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -210,6 +228,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 fun PersistentYouTubePlayerOverlay(
     state: VeloTubeUiState,
+    isInSystemPip: Boolean = false,
     progressFlow: StateFlow<Map<String, Float>>,
     onMinimize: () -> Unit,
     onExpand: () -> Unit,
@@ -253,24 +272,9 @@ fun PersistentYouTubePlayerOverlay(
     val progressMap by progressFlow.collectAsStateWithLifecycle()
     val progress = progressMap[video.id] ?: video.initialProgress
 
-    // Single persistent ExoPlayer instance across Expanded Watch <-> Fullscreen <-> Floating PiP
-    val exoPlayer = remember(context) {
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(2_500, 30_000, 350, 900)
-            .build()
-        ExoPlayer.Builder(context)
-            .setLoadControl(loadControl)
-            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                true
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-    }
+    // Single persistent MediaSessionService-backed ExoPlayer (survives lock-screen, background audio & System PiP)
+    val exoPlayer = remember(context) { VeloTubePlayerHost.getOrCreatePlayer(context) }
+    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     // IMPORTANT: Keep player state holders unkeyed (remember, NOT remember(video.id))
     // because exoPlayer and its Player.Listener live across video switches!
@@ -286,6 +290,20 @@ fun PersistentYouTubePlayerOverlay(
     var videoHeightPx by remember { mutableIntStateOf(0) }
     var videoFps by remember { mutableFloatStateOf(0f) }
     var forceSafeFallback by remember { mutableStateOf(false) }
+    var activeVideoCodec by remember { mutableStateOf("") }
+    var activeVideoBitrateBps by remember { mutableIntStateOf(0) }
+    var activeColorTransfer by remember { mutableIntStateOf(Format.NO_VALUE) }
+    var droppedFramesTotal by remember { mutableIntStateOf(0) }
+    var isBoost2xActive by remember { mutableStateOf(false) }
+    var edgeOverlayLabel by remember { mutableStateOf<String?>(null) }
+    var edgeOverlayFraction by remember { mutableFloatStateOf(0.5f) }
+    var isEdgeOverlayRight by remember { mutableStateOf(false) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var lastScrubChapterIdx by remember { mutableIntStateOf(-1) }
+    var sponsorSegments by remember { mutableStateOf<List<SponsorBlockSegment>>(emptyList()) }
+    var skippedSegmentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var skippedBannerSegment by remember { mutableStateOf<SponsorBlockSegment?>(null) }
 
     LaunchedEffect(video.id) {
         isVideoReady = false
@@ -298,6 +316,41 @@ fun PersistentYouTubePlayerOverlay(
         videoHeightPx = 0
         videoFps = 0f
         forceSafeFallback = false
+        activeVideoCodec = ""
+        activeVideoBitrateBps = 0
+        activeColorTransfer = Format.NO_VALUE
+        droppedFramesTotal = 0
+        isBoost2xActive = false
+        isScrubbing = false
+        lastScrubChapterIdx = -1
+        sponsorSegments = emptyList()
+        skippedSegmentIds = emptySet()
+        skippedBannerSegment = null
+        sponsorSegments = SponsorBlockClient.fetchSegments(video.id)
+    }
+
+    LaunchedEffect(skippedBannerSegment?.uuid) {
+        if (skippedBannerSegment != null) {
+            delay(3_500L)
+            skippedBannerSegment = null
+        }
+    }
+
+    // Keep Android 12+ auto-enter System PiP synced with live playing state
+    LaunchedEffect(activity, state.isPlaying, videoAspectRatio) {
+        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                val safeAr = videoAspectRatio.coerceIn(0.45f, 2.35f)
+                val rational = Rational((safeAr * 100).roundToInt(), 100)
+                activity.setPictureInPictureParams(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(rational)
+                        .setAutoEnterEnabled(state.isPlaying)
+                        .setSeamlessResizeEnabled(true)
+                        .build()
+                )
+            }
+        }
     }
     var fillFullscreen by remember { mutableStateOf(false) }
     var isScreenLocked by remember { mutableStateOf(false) }
@@ -369,11 +422,18 @@ fun PersistentYouTubePlayerOverlay(
                     videoWidthPx = videoSize.width
                     videoHeightPx = videoSize.height
                     val ar = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
-                    val fps = exoPlayer.videoFormat?.frameRate?.takeIf { it > 0f } ?: 0f
+                    val vf = exoPlayer.videoFormat
+                    val fps = vf?.frameRate?.takeIf { it > 0f } ?: 0f
                     if (fps > 0f) videoFps = fps
+                    vf?.let {
+                        activeVideoCodec = it.codecs?.takeIf { c -> c.isNotBlank() }
+                            ?: it.sampleMimeType?.substringAfter("/") ?: activeVideoCodec
+                        if (it.bitrate > 0) activeVideoBitrateBps = it.bitrate
+                        activeColorTransfer = it.colorInfo?.colorTransfer ?: Format.NO_VALUE
+                    }
                     if (ar in 0.4f..3.2f) {
                         videoAspectRatio = ar
-                        Log.i(PLAYER_TAG, "VIDEO_SIZE ${videoSize.width}x${videoSize.height} ar=$ar fps=$fps")
+                        Log.i(PLAYER_TAG, "VIDEO_SIZE ${videoSize.width}x${videoSize.height} ar=$ar fps=$fps codec=$activeVideoCodec")
                     }
                 }
             }
@@ -395,10 +455,32 @@ fun PersistentYouTubePlayerOverlay(
                 playerError = "Playback interrupted (${error.errorCodeName}). Tap to retry."
             }
         }
+        val analyticsListener = object : AnalyticsListener {
+            override fun onVideoInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?
+            ) {
+                activeVideoCodec = format.codecs?.takeIf { it.isNotBlank() }
+                    ?: format.sampleMimeType?.substringAfter("/") ?: activeVideoCodec
+                if (format.bitrate > 0) activeVideoBitrateBps = format.bitrate
+                if (format.frameRate > 0f) videoFps = format.frameRate
+                activeColorTransfer = format.colorInfo?.colorTransfer ?: Format.NO_VALUE
+            }
+
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int,
+                elapsedMs: Long
+            ) {
+                droppedFramesTotal += droppedFrames
+            }
+        }
         exoPlayer.addListener(listener)
+        exoPlayer.addAnalyticsListener(analyticsListener)
         onDispose {
             exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            exoPlayer.removeAnalyticsListener(analyticsListener)
         }
     }
 
@@ -439,9 +521,10 @@ fun PersistentYouTubePlayerOverlay(
                 put("Origin", "https://www.youtube.com")
                 put("Referer", "https://www.youtube.com/")
             }
-            OkHttpDataSource.Factory(NewPipeEngine.sharedOkHttpClient)
+            val upstreamFactory = OkHttpDataSource.Factory(NewPipeEngine.sharedOkHttpClient)
                 .setUserAgent(playback.userAgent)
                 .setDefaultRequestProperties(headers)
+            VeloTubeMediaCache.cacheDataSourceFactory(context, upstreamFactory)
         }
 
         val codecPref = state.settings.preferredVideoCodec
@@ -451,11 +534,22 @@ fun PersistentYouTubePlayerOverlay(
                 codecPref == VideoCodecPreference.AUTO &&
                 !hasHdrStream &&
                 !playback.hlsUrl.isNullOrBlank())
+        val mediaMeta = MediaMetadata.Builder()
+            .setTitle(video.title)
+            .setArtist(channel?.name ?: "YouTube")
+            .apply {
+                video.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { setArtworkUri(Uri.parse(it)) }
+            }
+            .build()
         val mediaSource = if (useAdaptiveHls) {
             Log.i(PLAYER_TAG, "Loading HLS stream engine=${playback.engineName} id=${playback.videoId} fallback=$forceSafeFallback")
+            val item = MediaItem.Builder()
+                .setUri(playback.hlsUrl!!)
+                .setMediaMetadata(mediaMeta)
+                .build()
             HlsMediaSource.Factory(dataSourceFactory)
                 .setAllowChunklessPreparation(true)
-                .createMediaSource(MediaItem.fromUri(playback.hlsUrl!!))
+                .createMediaSource(item)
         } else {
             val selectedQuality = if (forceSafeFallback) {
                 playback.videoQualities.firstOrNull { !it.isHdr && it.height <= 1080 && it.codecFamily != "AV1" }
@@ -478,8 +572,12 @@ fun PersistentYouTubePlayerOverlay(
                 PLAYER_TAG,
                 "Loading ${selectedQuality.label} (${selectedQuality.codec}, muxed=${selectedQuality.isMuxed}) engine=${playback.engineName}"
             )
+            val videoItem = MediaItem.Builder()
+                .setUri(selectedQuality.url)
+                .setMediaMetadata(mediaMeta)
+                .build()
             val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(MediaItem.fromUri(selectedQuality.url))
+                .createMediaSource(videoItem)
 
             if (selectedQuality.isMuxed || selectedAudio == null) {
                 videoSource
@@ -498,10 +596,12 @@ fun PersistentYouTubePlayerOverlay(
         exoPlayer.setPlaybackSpeed(state.playbackSpeed)
         exoPlayer.repeatMode = if (state.loopVideo) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         exoPlayer.playWhenReady = state.isPlaying
+        if (state.isPlaying) VeloTubePlayerHost.ensureServiceStarted(context)
     }
 
     LaunchedEffect(state.isPlaying) {
         exoPlayer.playWhenReady = state.isPlaying
+        if (state.isPlaying) VeloTubePlayerHost.ensureServiceStarted(context)
     }
 
     LaunchedEffect(state.playbackSpeed) {
@@ -524,6 +624,19 @@ fun PersistentYouTubePlayerOverlay(
                 liveDurationMs = dur
                 if (dur > 0L && exoPlayer.isPlaying) {
                     onLiveProgress(video.id, (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+                    // SponsorBlock auto-skip
+                    if (state.settings.sponsorBlockAutoSkip && !isScrubbing && sponsorSegments.isNotEmpty()) {
+                        val posSec = pos / 1000f
+                        val activeSeg = sponsorSegments.firstOrNull { seg ->
+                            seg.uuid !in skippedSegmentIds && posSec >= seg.startSec && posSec < seg.endSec - 0.5f
+                        }
+                        if (activeSeg != null) {
+                            skippedSegmentIds = skippedSegmentIds + activeSeg.uuid
+                            exoPlayer.seekTo((activeSeg.endSec * 1000f).toLong())
+                            skippedBannerSegment = activeSeg
+                            Log.i(PLAYER_TAG, "SPONSORBLOCK_SKIP ${activeSeg.category} ${activeSeg.startSec}s->${activeSeg.endSec}s")
+                        }
+                    }
                     // Self-healing guard: never stay stuck on thumbnail/spinner while audio is playing
                     if (!isVideoReady && pos > 1_200L) {
                         val vs = exoPlayer.videoSize
@@ -637,8 +750,8 @@ fun PersistentYouTubePlayerOverlay(
     var controlsVisible by remember { mutableStateOf(true) }
     var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(controlsVisible, state.isPlaying, isScreenLocked) {
-        if (controlsVisible && state.isPlaying && !isScreenLocked) {
+    LaunchedEffect(controlsVisible, state.isPlaying, isScreenLocked, isScrubbing) {
+        if (controlsVisible && state.isPlaying && !isScreenLocked && !isScrubbing) {
             delay(3_200L)
             controlsVisible = false
         }
@@ -693,10 +806,11 @@ fun PersistentYouTubePlayerOverlay(
             val navBarBottom = sysBarsPadding.calculateBottomPadding()
             // entryProgress.value read strictly inside graphicsLayer/offset lambdas (zero recomposition during open)
 
+            val effectiveFullscreen = state.isFullscreen || isInSystemPip
             // Expanded 16:9 top player dimensions
             val expandedPlayerW = screenW
-            val expandedPlayerH = if (state.isFullscreen) screenH else screenW * (9f / 16f)
-            val expandedPlayerY = if (state.isFullscreen) 0.dp else statusBarTop
+            val expandedPlayerH = if (effectiveFullscreen) screenH else screenW * (9f / 16f)
+            val expandedPlayerY = if (effectiveFullscreen) 0.dp else statusBarTop
 
             // Floating 16:9 PiP card cleanly clearing both status bar and bottom navigation bar
             val pipW = 204.dp
@@ -716,11 +830,11 @@ fun PersistentYouTubePlayerOverlay(
                 PipCorner.BOTTOM_START, PipCorner.BOTTOM_END -> pipBottomY
             }
 
-            val currentPlayerW = if (state.isFullscreen) screenW else lerp(expandedPlayerW, pipW, p)
-            val currentPlayerH = if (state.isFullscreen) screenH else lerp(expandedPlayerH, pipH, p)
-            val currentPlayerX = if (state.isFullscreen) 0.dp else lerp(0.dp, targetPipX, p)
-            val currentPlayerY = if (state.isFullscreen) 0.dp else lerp(expandedPlayerY, targetPipY, p)
-            val currentCorner = if (state.isFullscreen) 0.dp else lerp(0.dp, 18.dp, p)
+            val currentPlayerW = if (effectiveFullscreen) screenW else lerp(expandedPlayerW, pipW, p)
+            val currentPlayerH = if (effectiveFullscreen) screenH else lerp(expandedPlayerH, pipH, p)
+            val currentPlayerX = if (effectiveFullscreen) 0.dp else lerp(0.dp, targetPipX, p)
+            val currentPlayerY = if (effectiveFullscreen) 0.dp else lerp(expandedPlayerY, targetPipY, p)
+            val currentCorner = if (effectiveFullscreen) 0.dp else lerp(0.dp, 18.dp, p)
             val dragRangePx = with(density) { (pipBottomY - expandedPlayerY).toPx().coerceAtLeast(240f) }
             val pipStartXPx = with(density) { pipStartX.toPx() }
             val pipEndXPx = with(density) { pipEndX.toPx() }
@@ -729,7 +843,7 @@ fun PersistentYouTubePlayerOverlay(
             val entryRisePx = with(density) { 120.dp.toPx() }
 
             // 1. Expanded Watch background + scrollable metadata (fades out cleanly as player morphs to PiP)
-            if (!state.isFullscreen && p < 0.99f) {
+            if (!effectiveFullscreen && p < 0.99f) {
                 Surface(
                     color = MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.onBackground,
@@ -858,6 +972,8 @@ fun PersistentYouTubePlayerOverlay(
 
                                     if (projY > pipBottomYPx + 160f && vel.y > 420f) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        exoPlayer.pause()
+                                        exoPlayer.stop()
                                         onDismiss()
                                         return@detectDragGestures
                                     }
@@ -894,19 +1010,59 @@ fun PersistentYouTubePlayerOverlay(
                             // Expanded / Fullscreen vertical gesture with real VelocityTracker spring handoff
                             val tracker = VelocityTracker()
                             var totalDragY = 0f
+                            var edgeZone = 0 // 0 = center, -1 = left (brightness), +1 = right (volume)
+                            var startBrightness = 0.5f
+                            var startVolume = 0.5f
                             val fsPullRangePx = with(density) { 115.dp.toPx() }
+                            val edgeRangePx = with(density) { 210.dp.toPx() }
                             detectVerticalDragGestures(
-                                onDragStart = {
+                                onDragStart = { startOffset ->
                                     tracker.resetTracking()
                                     totalDragY = 0f
                                     fullscreenThresholdCrossed = false
                                     isDraggingForFullscreen = false
+                                    edgeZone = if (state.isFullscreen && !isScreenLocked && !isInSystemPip) {
+                                        when {
+                                            startOffset.x < size.width * 0.28f -> -1
+                                            startOffset.x > size.width * 0.72f -> 1
+                                            else -> 0
+                                        }
+                                    } else 0
+                                    if (edgeZone == -1) {
+                                        val cur = activity?.window?.attributes?.screenBrightness ?: -1f
+                                        startBrightness = if (cur in 0f..1f) cur else 0.5f
+                                        isEdgeOverlayRight = false
+                                    } else if (edgeZone == 1) {
+                                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                        startVolume = curVol.toFloat() / maxVol.toFloat()
+                                        isEdgeOverlayRight = true
+                                    }
                                 },
                                 onVerticalDrag = { change, dragAmount ->
-                                    if (!isScreenLocked) {
+                                    if (!isScreenLocked && !isInSystemPip) {
                                         tracker.addPosition(change.uptimeMillis, change.position)
                                         totalDragY += dragAmount
-                                        if (state.isFullscreen) {
+                                        if (state.isFullscreen && edgeZone == -1) {
+                                            val next = (startBrightness - totalDragY / edgeRangePx).coerceIn(0.02f, 1f)
+                                            activity?.window?.let { win ->
+                                                val lp = win.attributes
+                                                lp.screenBrightness = next
+                                                win.attributes = lp
+                                            }
+                                            edgeOverlayLabel = "Brightness"
+                                            edgeOverlayFraction = next
+                                        } else if (state.isFullscreen && edgeZone == 1) {
+                                            val next = (startVolume - totalDragY / edgeRangePx).coerceIn(0f, 1f)
+                                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                            audioManager.setStreamVolume(
+                                                AudioManager.STREAM_MUSIC,
+                                                (next * maxVol).roundToInt().coerceIn(0, maxVol),
+                                                0
+                                            )
+                                            edgeOverlayLabel = "Volume"
+                                            edgeOverlayFraction = next
+                                        } else if (state.isFullscreen) {
                                             val pullDown = (totalDragY / fsPullRangePx).coerceIn(0f, 1f)
                                             isDraggingForFullscreen = pullDown > 0.04f
                                             if (pullDown >= 0.62f && !fullscreenThresholdCrossed) {
@@ -937,6 +1093,14 @@ fun PersistentYouTubePlayerOverlay(
                                     }
                                 },
                                 onDragEnd = {
+                                    if (edgeZone != 0) {
+                                        edgeZone = 0
+                                        scope.launch {
+                                            delay(650L)
+                                            edgeOverlayLabel = null
+                                        }
+                                        return@detectVerticalDragGestures
+                                    }
                                     val velY = tracker.calculateVelocity().y
                                     val normVel = (velY / dragRangePx).coerceIn(-8f, 8f)
                                     val projected = collapseProgress.value + projectMomentum(velY) / dragRangePx
@@ -984,8 +1148,27 @@ fun PersistentYouTubePlayerOverlay(
                             )
                         }
                     }
-                    .pointerInput(video.id, p > 0.5f, isScreenLocked) {
+                    .pointerInput(video.id, p > 0.5f, isScreenLocked, state.isPlaying, state.playbackSpeed, isInSystemPip) {
                         detectTapGestures(
+                            onPress = {
+                                if (p < 0.25f && !isScreenLocked && !isInSystemPip && state.isPlaying) {
+                                    val boostJob = scope.launch {
+                                        delay(260L)
+                                        isBoost2xActive = true
+                                        exoPlayer.setPlaybackSpeed(2.0f)
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    try {
+                                        tryAwaitRelease()
+                                    } finally {
+                                        boostJob.cancel()
+                                        if (isBoost2xActive) {
+                                            isBoost2xActive = false
+                                            exoPlayer.setPlaybackSpeed(state.playbackSpeed)
+                                        }
+                                    }
+                                }
+                            },
                             onTap = {
                                 if (p > 0.5f) {
                                     onExpand()
@@ -1155,10 +1338,122 @@ fun PersistentYouTubePlayerOverlay(
                     }
                 }
 
-                // Stats for nerds HUD
-                if (state.statsForNerds && p < 0.3f) {
+                // Hold-for-2x floating speed pill
+                AnimatedVisibility(
+                    visible = isBoost2xActive && !isInSystemPip && p < 0.25f,
+                    enter = fadeIn() + scaleIn(initialScale = 0.88f),
+                    exit = fadeOut() + scaleOut(targetScale = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 14.dp)
+                ) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = "2x  >>",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                // Fullscreen Brightness / Volume vertical pill indicator
+                AnimatedVisibility(
+                    visible = edgeOverlayLabel != null && state.isFullscreen && !isInSystemPip,
+                    enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(if (isEdgeOverlayRight) Alignment.CenterEnd else Alignment.CenterStart)
+                        .padding(horizontal = 24.dp)
+                ) {
                     Surface(
                         color = Color.Black.copy(alpha = 0.76f),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+                        ) {
+                            Text(
+                                text = edgeOverlayLabel.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                            Box(
+                                contentAlignment = Alignment.BottomCenter,
+                                modifier = Modifier
+                                    .width(6.dp)
+                                    .height(104.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.24f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(edgeOverlayFraction.coerceIn(0f, 1f))
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color.White)
+                                )
+                            }
+                            Text(
+                                text = "${(edgeOverlayFraction * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // SponsorBlock skipped pill with one-tap Undo
+                AnimatedVisibility(
+                    visible = skippedBannerSegment != null && !isInSystemPip && p < 0.25f,
+                    enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = 52.dp)
+                ) {
+                    val seg = skippedBannerSegment
+                    if (seg != null) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.82f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    exoPlayer.seekTo((seg.startSec * 1000f).toLong())
+                                    skippedBannerSegment = null
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(seg.barColor)
+                                )
+                                Text(
+                                    text = "Skipped ${seg.displayLabel} · Undo",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Stats for nerds HUD (live exoPlayer.videoFormat + dropped frames + disk cache)
+                if (state.statsForNerds && !isInSystemPip && p < 0.3f) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.78f),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -1170,25 +1465,35 @@ fun PersistentYouTubePlayerOverlay(
                         ) {
                             val selectedQ = playback?.videoQualities?.firstOrNull { it.id == state.selectedQualityId }
                                 ?: playback?.defaultQuality
+                            val realCodec = activeVideoCodec.ifBlank { selectedQ?.codec ?: "HLS" }
+                            val hdrTag = when (activeColorTransfer) {
+                                C.COLOR_TRANSFER_ST2084 -> "HDR10 (PQ)"
+                                C.COLOR_TRANSFER_HLG -> "HLG"
+                                else -> "SDR"
+                            }
+                            val bitrateLabel = if (activeVideoBitrateBps > 0) {
+                                "%.1f Mbps".format(activeVideoBitrateBps / 1_000_000f)
+                            } else "ABR"
+                            val cacheMb = "%.1f MB".format(VeloTubeMediaCache.usedBytes(context) / (1024f * 1024f))
                             Text(
                                 text = "ID: ${video.id} · ${playback?.engineName ?: "Loading"}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                 color = Color.White
                             )
                             Text(
-                                text = "Video: ${videoWidthPx}x${videoHeightPx}${if (videoFps > 0f) " @ ${videoFps.roundToInt()}fps" else ""} (AR ${"%.2f".format(videoAspectRatio)}) · ${selectedQ?.codec ?: "HLS"}",
+                                text = "Video: ${videoWidthPx}x${videoHeightPx}${if (videoFps > 0f) " @ ${videoFps.roundToInt()}fps" else ""} · $realCodec · $hdrTag",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                 color = Color(0xFF93C5FD)
                             )
                             Text(
-                                text = "Speed: ${state.playbackSpeed}x · Pos: ${formatTime(currentTimeSec)} / ${formatTime(totalDurationSec)}",
+                                text = "Bitrate: $bitrateLabel · Dropped: $droppedFramesTotal · Cache: $cacheMb",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = Color.White.copy(alpha = 0.85f)
+                                color = Color(0xFF86EFAC)
                             )
                             Text(
-                                text = "Premium: ${if (state.isYouTubePremiumSignedIn) "Signed in" else "Off"}",
+                                text = "Speed: ${if (isBoost2xActive) 2.0f else state.playbackSpeed}x · Pos: ${formatTime(currentTimeSec)} / ${formatTime(totalDurationSec)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = if (state.isYouTubePremiumSignedIn) Color(0xFFFDE047) else Color.White.copy(alpha = 0.7f)
+                                color = Color.White.copy(alpha = 0.85f)
                             )
                         }
                     }
@@ -1234,7 +1539,7 @@ fun PersistentYouTubePlayerOverlay(
                 }
 
                 // Expanded / Fullscreen YouTube-Aligned In-Player Controls
-                if (p < 0.25f && !isScreenLocked) {
+                if (p < 0.25f && !isScreenLocked && !isInSystemPip) {
                     AnimatedVisibility(
                         visible = controlsVisible,
                         enter = fadeIn(),
@@ -1477,22 +1782,88 @@ fun PersistentYouTubePlayerOverlay(
                                     }
                                 }
 
-                                Slider(
-                                    value = progress.coerceIn(0f, 1f),
-                                    onValueChange = { fraction ->
-                                        val seekMs = (fraction * liveDurationMs).toLong()
-                                        exoPlayer.seekTo(seekMs)
-                                        onLiveProgress(video.id, fraction)
-                                    },
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFFFF3B30),
-                                        activeTrackColor = Color(0xFFFF3B30),
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.34f)
-                                    ),
+                                if (isScrubbing) {
+                                    val scrubSec = (scrubFraction * totalDurationSec).toInt().coerceIn(0, totalDurationSec)
+                                    val scrubChapter = playback?.chapters?.lastOrNull { it.startSeconds <= scrubSec }?.title
+                                    BoxWithConstraints(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 6.dp)
+                                    ) {
+                                        val previewW = 148.dp
+                                        val maxOffset = (maxWidth - previewW).coerceAtLeast(0.dp)
+                                        val targetX = (maxWidth * scrubFraction.coerceIn(0f, 1f) - previewW / 2f)
+                                            .coerceIn(0.dp, maxOffset)
+                                        StoryboardScrubPreview(
+                                            storyboards = playback?.storyboards.orEmpty(),
+                                            positionSec = scrubSec,
+                                            chapterTitle = scrubChapter,
+                                            modifier = Modifier.offset(x = targetX)
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(26.dp)
-                                )
+                                        .height(28.dp)
+                                ) {
+                                    Slider(
+                                        value = if (isScrubbing) scrubFraction.coerceIn(0f, 1f) else progress.coerceIn(0f, 1f),
+                                        onValueChange = { fraction ->
+                                            isScrubbing = true
+                                            scrubFraction = fraction
+                                            val scrubSec = (fraction * totalDurationSec).toInt()
+                                            val chapters = playback?.chapters.orEmpty()
+                                            if (chapters.isNotEmpty()) {
+                                                val idx = chapters.indexOfLast { it.startSeconds <= scrubSec }
+                                                if (idx != lastScrubChapterIdx && lastScrubChapterIdx != -1) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                lastScrubChapterIdx = idx
+                                            }
+                                            livePositionMs = (fraction * liveDurationMs).toLong()
+                                        },
+                                        onValueChangeFinished = {
+                                            val seekMs = (scrubFraction * liveDurationMs).toLong()
+                                            exoPlayer.seekTo(seekMs)
+                                            onLiveProgress(video.id, scrubFraction)
+                                            isScrubbing = false
+                                            lastScrubChapterIdx = -1
+                                        },
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color(0xFFFF3B30),
+                                            activeTrackColor = Color(0xFFFF3B30),
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.34f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(28.dp)
+                                    )
+
+                                    if (sponsorSegments.isNotEmpty() && totalDurationSec > 0) {
+                                        Canvas(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp)
+                                                .height(4.dp)
+                                        ) {
+                                            val durF = totalDurationSec.toFloat().coerceAtLeast(1f)
+                                            sponsorSegments.forEach { seg ->
+                                                val startX = (seg.startSec / durF).coerceIn(0f, 1f) * size.width
+                                                val endX = (seg.endSec / durF).coerceIn(0f, 1f) * size.width
+                                                val segW = (endX - startX).coerceAtLeast(3f)
+                                                drawRoundRect(
+                                                    color = seg.barColor,
+                                                    topLeft = Offset(startX, 0f),
+                                                    size = Size(segW, size.height),
+                                                    cornerRadius = CornerRadius(4f, 4f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1517,7 +1888,11 @@ fun PersistentYouTubePlayerOverlay(
                                     .background(Color.Black.copy(alpha = 0.24f))
                             ) {
                                 IconButton(
-                                    onClick = onDismiss,
+                                    onClick = {
+                                        exoPlayer.pause()
+                                        exoPlayer.stop()
+                                        onDismiss()
+                                    },
                                     colors = IconButtonDefaults.iconButtonColors(
                                         containerColor = Color.Black.copy(alpha = 0.55f),
                                         contentColor = Color.White

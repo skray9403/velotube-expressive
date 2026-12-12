@@ -73,6 +73,17 @@ data class VideoChapter(
 )
 
 @Immutable
+data class StoryboardSheet(
+    val urls: List<String>,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val totalCount: Int,
+    val durationPerFrameMs: Int,
+    val framesPerPageX: Int,
+    val framesPerPageY: Int
+)
+
+@Immutable
 data class ExtractedPlayback(
     val videoId: String,
     val durationSec: Int,
@@ -81,6 +92,7 @@ data class ExtractedPlayback(
     val audioTracks: List<AudioTrackOption>,
     val captions: List<CaptionTrackOption>,
     val chapters: List<VideoChapter>,
+    val storyboards: List<StoryboardSheet> = emptyList(),
     val userAgent: String,
     val engineName: String
 ) {
@@ -334,6 +346,25 @@ object NewPipeEngine {
                 .filter { it.title.isNotBlank() }
                 .sortedBy { it.startSeconds }
 
+            val storyboards = info.previewFrames.orEmpty()
+                .mapNotNull { pf ->
+                    val urls = pf.urls.orEmpty().filter { it.isNotBlank() }
+                    if (urls.isEmpty() || pf.durationPerFrame <= 0 || pf.framesPerPageX <= 0 || pf.framesPerPageY <= 0) {
+                        null
+                    } else {
+                        StoryboardSheet(
+                            urls = urls,
+                            frameWidth = pf.frameWidth.coerceAtLeast(1),
+                            frameHeight = pf.frameHeight.coerceAtLeast(1),
+                            totalCount = pf.totalCount.coerceAtLeast(1),
+                            durationPerFrameMs = pf.durationPerFrame,
+                            framesPerPageX = pf.framesPerPageX,
+                            framesPerPageY = pf.framesPerPageY
+                        )
+                    }
+                }
+                .sortedByDescending { it.frameWidth }
+
             Log.i(
                 TAG,
                 "Extracted $videoId via NewPipeExtractor: hls=${hls != null}, qualities=${allQualities.size}, audio=${audioTracks.size}, cc=${captions.size}, chapters=${chapters.size}"
@@ -348,6 +379,7 @@ object NewPipeEngine {
                     audioTracks = audioTracks,
                     captions = captions,
                     chapters = chapters,
+                    storyboards = storyboards,
                     userAgent = BROWSER_UA,
                     engineName = "NewPipeExtractor 0.27.1"
                 )

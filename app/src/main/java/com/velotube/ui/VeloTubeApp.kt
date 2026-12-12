@@ -61,6 +61,7 @@ import kotlinx.coroutines.CancellationException
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VeloTubeApp(
+    isInSystemPip: Boolean = false,
     viewModel: VeloTubeViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -168,6 +169,7 @@ fun VeloTubeApp(
         if (state.activeVideo != null && state.currentRoute !is VeloTubeRoute.Settings) {
             PersistentYouTubePlayerOverlay(
                 state = state,
+                isInSystemPip = isInSystemPip,
                 progressFlow = viewModel.playbackProgress,
                 onMinimize = viewModel::minimizePlayer,
                 onExpand = viewModel::expandPlayer,

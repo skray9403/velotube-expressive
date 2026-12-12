@@ -1,17 +1,26 @@
 package com.velotube
 
+import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.velotube.playback.VeloTubePlayerHost
 import com.velotube.ui.VeloTubeApp
 import com.velotube.ui.theme.VeloTubeExpressiveTheme
 
 class MainActivity : ComponentActivity() {
+    private var isInSystemPip by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Enable 10-bit HDR output on HDR-capable OLED displays (Pixel 8a)
@@ -26,8 +35,33 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             VeloTubeExpressiveTheme(darkTheme = true, dynamicColor = false) {
-                VeloTubeApp()
+                VeloTubeApp(isInSystemPip = isInSystemPip)
             }
         }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && VeloTubePlayerHost.isActivelyPlaying()) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            setSeamlessResizeEnabled(true)
+                        }
+                    }
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInSystemPip = isInPictureInPictureMode
     }
 }
