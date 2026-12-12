@@ -53,7 +53,7 @@ object SponsorBlockClient {
         }
 
         val categories = URLEncoder.encode(
-            "["sponsor","intro","outro","selfpromo","interaction"]",
+            """["sponsor","intro","outro","selfpromo","interaction"]""",
             "UTF-8"
         )
         val url = "https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=$categories"
