@@ -751,11 +751,11 @@ fun PersistentYouTubePlayerOverlay(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         surface.setFrameRate(
                             surfaceFps,
-                            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                            Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                            android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
                         )
                     } else {
-                        surface.setFrameRate(surfaceFps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                        surface.setFrameRate(surfaceFps, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
                     }
                 }
             }
@@ -768,7 +768,7 @@ fun PersistentYouTubePlayerOverlay(
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && surface != null && surface.isValid) {
                 runCatching {
-                    surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                    surface.setFrameRate(0f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
                 }
             }
         }
