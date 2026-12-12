@@ -524,7 +524,7 @@ fun PersistentYouTubePlayerOverlay(
             val upstreamFactory = OkHttpDataSource.Factory(NewPipeEngine.sharedOkHttpClient)
                 .setUserAgent(playback.userAgent)
                 .setDefaultRequestProperties(headers)
-            VeloTubeMediaCache.cacheDataSourceFactory(context, upstreamFactory)
+            VeloTubeMediaCache.cacheDataSourceFactory(context, YouTubeRangeDataSource.Factory(upstreamFactory))
         }
 
         val codecPref = state.settings.preferredVideoCodec
