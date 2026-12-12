@@ -267,7 +267,14 @@ object YouTubeBackend {
                                             .take(2).joinToString("") { it.first().uppercase() }
                                             .ifBlank { "YT" },
                                         subscriberCount = "YouTube Channel",
-                                        accentColor = glow
+                                        accentColor = glow,
+                                        avatarUrl = vr.optJSONObject("channelThumbnailSupportedRenderers")
+                                            ?.optJSONObject("channelThumbnailWithLinkRenderer")
+                                            ?.optJSONObject("thumbnail")
+                                            ?.optJSONArray("thumbnails")
+                                            ?.optJSONObject(0)
+                                            ?.optString("url")
+                                            ?.takeIf { it.isNotBlank() }
                                     )
                                 }
                                 videos += Video(

@@ -424,13 +424,52 @@ private fun SearchPillField(
     }
 }
 
+private object ChannelAvatarResolver {
+    private val resolvedUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val ogImageRegex = Regex("<meta\\s+property=\"og:image\"\\s+content=\"([^\"]+)\"")
+
+    suspend fun resolveUrl(channelId: String, explicitUrl: String?): String? {
+        if (!explicitUrl.isNullOrBlank()) return explicitUrl
+        resolvedUrls[channelId]?.let { return it.ifBlank { null } }
+        if (!channelId.startsWith("UC")) return null
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val req = okhttp3.Request.Builder()
+                    .url("https://www.youtube.com/channel/$channelId")
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 15; Pixel 8a) AppleWebKit/537.36")
+                    .get()
+                    .build()
+                com.velotube.data.NewPipeEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use ""
+                    val html = resp.body?.string().orEmpty()
+                    ogImageRegex.find(html)?.groupValues?.getOrNull(1).orEmpty()
+                }
+            }.getOrDefault("")
+        }
+        resolvedUrls[channelId] = found
+        return found.ifBlank { null }
+    }
+}
+
 @Composable
 fun ChannelAvatar(
     channel: Channel,
-    size: Dp = 38.dp,
+    size: Dp = 36.dp,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    var avatarBitmap by remember(channel.id, channel.avatarUrl) {
+        mutableStateOf<ImageBitmap?>(channel.avatarUrl?.let { ThumbnailCache.get(it) })
+    }
+    LaunchedEffect(channel.id, channel.avatarUrl) {
+        if (avatarBitmap == null) {
+            val url = ChannelAvatarResolver.resolveUrl(channel.id, channel.avatarUrl)
+            if (!url.isNullOrBlank()) {
+                avatarBitmap = ThumbnailCache.load(url)
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .size(size)
@@ -438,12 +477,11 @@ fun ChannelAvatar(
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        channel.accentColor.copy(alpha = 0.85f),
-                        channel.accentColor.copy(alpha = 0.35f)
+                        channel.accentColor.copy(alpha = 0.82f),
+                        channel.accentColor.copy(alpha = 0.34f)
                     )
                 )
             )
-            .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape)
             .then(
                 if (onClick != null) {
                     Modifier
@@ -455,15 +493,25 @@ fun ChannelAvatar(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = channel.initials,
-            style = if (size >= 48.dp) {
-                MaterialTheme.typography.titleMedium
-            } else {
-                MaterialTheme.typography.labelLarge
-            },
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        val loaded = avatarBitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = channel.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = channel.initials,
+                style = if (size >= 48.dp) {
+                    MaterialTheme.typography.titleMedium
+                } else {
+                    MaterialTheme.typography.labelMedium
+                },
+                color = Color.White
+            )
+        }
     }
 }
 
@@ -675,70 +723,32 @@ fun SubscriptionVideoCard(
     modifier: Modifier = Modifier
 ) {
     val extendedColors = LocalVeloTubeColors.current
-    val cardInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .expressivePressScale(cardInteraction, 0.982f)
-            .clickable(
-                interactionSource = cardInteraction,
-                indication = null,
-                onClick = onVideoClick
-            )
+            .clickable(onClick = onVideoClick)
     ) {
+        // True edge-to-edge 16:9 thumbnail (0.dp margin, 0.dp radius, zero badge clutter)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .border(0.75.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .background(Color(0xFF121215))
         ) {
             VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
 
-            // Subtle bottom cinema vignette so duration pill and progress bar pop cleanly
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
-                        )
-                    )
-            )
-
-            if (video.is4kHdr) {
-                Surface(
-                    color = Color(0xB808080A),
-                    shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.18f)),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        text = "4K HDR",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFFDE68A),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp)
-                    )
-                }
-            }
-
             Surface(
-                color = Color(0xCC09090C),
-                shape = RoundedCornerShape(7.dp),
-                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+                color = Color(0xCC000000),
+                shape = RoundedCornerShape(6.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(9.dp)
+                    .padding(8.dp)
             ) {
                 Text(
                     text = video.durationFormatted,
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
 
@@ -748,7 +758,7 @@ fun SubscriptionVideoCard(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.22f))
+                        .background(Color.White.copy(alpha = 0.24f))
                 ) {
                     Box(
                         modifier = Modifier
@@ -765,16 +775,16 @@ fun SubscriptionVideoCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 0.dp, top = 11.dp, bottom = 2.dp)
+                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 6.dp)
         ) {
             ChannelAvatar(
                 channel = channel,
-                size = 38.dp,
+                size = 36.dp,
                 onClick = onChannelClick
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = video.title,
@@ -799,7 +809,7 @@ fun SubscriptionVideoCard(
                     imageVector = VeloIcons.MoreVert,
                     contentDescription = "More options for ${video.title}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -1145,8 +1155,8 @@ fun ExpressiveTogglePill(
         label = "pillFg"
     )
     val corner by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (checked) 14.dp else 22.dp,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        targetValue = if (checked) 10.dp else 8.dp,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 1350f),
         label = "pillCorner"
     )
     Surface(
@@ -1155,11 +1165,13 @@ fun ExpressiveTogglePill(
         color = bg,
         contentColor = fg,
         modifier = modifier
+            .height(32.dp)
+            .tactilePress(0.95f)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
             content = content
         )
     }
@@ -1177,7 +1189,7 @@ fun VeloTubeBottomNavBar(
     val slideOffsetPx = remember(density) { with(density) { 104.dp.toPx() } }
     val showProgress = animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 580f),
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 1050f),
         label = "floatingDockShow"
     )
 
@@ -1226,7 +1238,7 @@ fun VeloTubeBottomNavBar(
                     }
                     val pillScale by animateFloatAsState(
                         targetValue = if (selected) 1f else 0.92f,
-                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 750f),
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 1300f),
                         label = "tabScale_$desc"
                     )
                     Surface(
@@ -1442,7 +1454,7 @@ fun Modifier.tactilePress(pressedScale: Float = 0.94f): Modifier = composed {
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 950f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 1400f),
         label = "tactilePressScale"
     )
     this

@@ -11,7 +11,8 @@ data class Channel(
     val handle: String,
     val initials: String,
     val subscriberCount: String,
-    val accentColor: Color
+    val accentColor: Color,
+    val avatarUrl: String? = null
 )
 
 @Immutable
