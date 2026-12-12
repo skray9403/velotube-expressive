@@ -288,6 +288,7 @@ fun PersistentYouTubePlayerOverlay(
     var videoWidthPx by remember { mutableIntStateOf(0) }
     var videoHeightPx by remember { mutableIntStateOf(0) }
     var videoFps by remember { mutableFloatStateOf(0f) }
+    var selectedQualityFps by remember { mutableIntStateOf(0) }
     var forceSafeFallback by remember { mutableStateOf(false) }
     var activeVideoCodec by remember { mutableStateOf("") }
     var activeVideoBitrateBps by remember { mutableIntStateOf(0) }
@@ -422,7 +423,7 @@ fun PersistentYouTubePlayerOverlay(
                     videoHeightPx = videoSize.height
                     val ar = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                     val vf = exoPlayer.videoFormat
-                    val fps = vf?.frameRate?.takeIf { it > 0f } ?: 0f
+                    val fps = vf?.frameRate?.takeIf { it > 0f } ?: selectedQualityFps.toFloat()
                     if (fps > 0f) videoFps = fps
                     vf?.let {
                         activeVideoCodec = it.codecs?.takeIf { c -> c.isNotBlank() }
@@ -432,7 +433,7 @@ fun PersistentYouTubePlayerOverlay(
                     }
                     if (ar in 0.4f..3.2f) {
                         videoAspectRatio = ar
-                        Log.i(PLAYER_TAG, "VIDEO_SIZE ${videoSize.width}x${videoSize.height} ar=$ar fps=$fps codec=$activeVideoCodec")
+                        Log.i(PLAYER_TAG, "VIDEO_SIZE ${videoSize.width}x${videoSize.height} ar=$ar fps=$fps codec=$activeVideoCodec colorTransfer=$activeColorTransfer")
                     }
                 }
             }
@@ -563,9 +564,10 @@ fun PersistentYouTubePlayerOverlay(
                 return@LaunchedEffect
             }
 
+            selectedQualityFps = selectedQuality.fps
             Log.i(
                 PLAYER_TAG,
-                "Loading ${selectedQuality.label} (${selectedQuality.codec}, muxed=${selectedQuality.isMuxed}) engine=${playback.engineName}"
+                "Loading ${selectedQuality.label} (${selectedQuality.codec}, hdr=${selectedQuality.isHdr}, muxed=${selectedQuality.isMuxed}) engine=${playback.engineName}"
             )
             val videoItem = MediaItem.Builder()
                 .setUri(selectedQuality.url)
@@ -583,9 +585,10 @@ fun PersistentYouTubePlayerOverlay(
             }
         }
 
-        exoPlayer.setMediaSource(mediaSource)
         if (resumePosMs > 0L) {
-            exoPlayer.seekTo(resumePosMs)
+            exoPlayer.setMediaSource(mediaSource, resumePosMs)
+        } else {
+            exoPlayer.setMediaSource(mediaSource)
         }
         exoPlayer.prepare()
         exoPlayer.setPlaybackSpeed(state.playbackSpeed)

@@ -3,6 +3,8 @@ package com.velotube.data
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -20,8 +22,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request as OkRequest
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -222,7 +226,11 @@ object NewPipeEngine {
         ensureInitialized()
         try {
             val url = "https://www.youtube.com/watch?v=$videoId"
-            val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+            val (info, hdrSupplement) = coroutineScope {
+                val infoDeferred = async { StreamInfo.getInfo(ServiceList.YouTube, url) }
+                val hdrDeferred = async { fetchHdrSupplementStreams(videoId) }
+                infoDeferred.await() to hdrDeferred.await()
+            }
 
             val hls = info.hlsUrl?.takeIf { it.isNotBlank() }
 
@@ -277,8 +285,8 @@ object NewPipeEngine {
                     )
                 }
 
-            // Preserve AV1, VP9, and H.264 variants per resolution so AV1 streaming is selectable
-            val allQualities = (videoOnly + muxed)
+            // Preserve AV1, VP9, H.264, and 10-bit HDR variants per resolution
+            val allQualities = (videoOnly + hdrSupplement + muxed)
                 .groupBy { "${it.label}_${it.codecFamily}_${it.isHdr}" }
                 .values
                 .map { group ->
@@ -492,4 +500,86 @@ object NewPipeEngine {
             return "SAPISIDHASH ${ts}_$digest"
         }
     }
+
+    private fun fetchHdrSupplementStreams(videoId: String): List<VideoQualityOption> {
+        val clients = listOf(
+            Triple(
+                """{"clientName":"ANDROID","clientVersion":"20.10.38","deviceMake":"Google","deviceModel":"Pixel 8a","androidSdkVersion":35,"osName":"Android","osVersion":"15"}""",
+                "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
+                "ANDROID"
+            ),
+            Triple(
+                """{"clientName":"IOS","clientVersion":"20.10.4","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"}""",
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                "IOS"
+            )
+        )
+        for ((clientJson, ua, tag) in clients) {
+            try {
+                val payload = """{"videoId":"$videoId","context":{"client":$clientJson}}"""
+                val req = OkRequest.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", ua)
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                val hdrClient = sharedOkHttpClient.newBuilder()
+                    .connectTimeout(3, TimeUnit.SECONDS)
+                    .readTimeout(3, TimeUnit.SECONDS)
+                    .build()
+                hdrClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val bodyStr = resp.body?.string().orEmpty()
+                    if (bodyStr.isBlank()) return@use
+                    val rootJson = JSONObject(bodyStr)
+                    val adaptive = rootJson.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
+                        ?: return@use
+                    val results = mutableListOf<VideoQualityOption>()
+                    for (i in 0 until adaptive.length()) {
+                        val f = adaptive.optJSONObject(i) ?: continue
+                        val streamUrl = f.optString("url").takeIf { it.isNotBlank() } ?: continue
+                        val mime = f.optString("mimeType")
+                        if (!mime.startsWith("video/")) continue
+                        val itag = f.optInt("itag", -1)
+                        val qLabel = f.optString("qualityLabel")
+                        val colorInfo = f.optJSONObject("colorInfo")
+                        val transfer = colorInfo?.optString("transferCharacteristics").orEmpty()
+                        val isHdr = itag in HDR_ITAGS ||
+                            qLabel.contains("HDR", ignoreCase = true) ||
+                            transfer.contains("SMPTEST2084", ignoreCase = true) ||
+                            transfer.contains("ARIB_STD_B67", ignoreCase = true)
+                        if (!isHdr) continue
+                        val height = f.optInt("height", 0).takeIf { it > 0 } ?: parseHeight(qLabel)
+                        if (height <= 0) continue
+                        val fps = f.optInt("fps", 30).takeIf { it > 0 } ?: 30
+                        val bitrate = f.optInt("bitrate", 0)
+                        val codec = Regex("""codecs="([^"]+)"""").find(mime)?.groupValues?.getOrNull(1)
+                            ?: mime.substringAfter("video/").substringBefore(";")
+                        val baseRes = if (fps >= 50) "${height}p${fps}" else "${height}p"
+                        val displayLabel = "$baseRes HDR"
+                        results += VideoQualityOption(
+                            id = "it_${itag}_${height}_${fps}_hdr",
+                            label = displayLabel,
+                            height = height,
+                            fps = fps,
+                            bitrate = bitrate,
+                            codec = codec,
+                            url = streamUrl,
+                            isMuxed = false,
+                            isPremiumEnhanced = false,
+                            isHdr = true
+                        )
+                    }
+                    if (results.isNotEmpty()) {
+                        Log.i(TAG, "HDR supplement ($tag) found ${results.size} 10-bit HDR streams for $videoId")
+                        return results
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "HDR supplement ($tag) skipped for $videoId: ${e.message}")
+            }
+        }
+        return emptyList()
+    }
+
 }
