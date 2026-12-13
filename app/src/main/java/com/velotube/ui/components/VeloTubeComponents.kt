@@ -1156,7 +1156,7 @@ fun ExpressiveTogglePill(
     )
     val corner by androidx.compose.animation.core.animateDpAsState(
         targetValue = if (checked) 10.dp else 8.dp,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 1350f),
+        animationSpec = spring(dampingRatio = 0.98f, stiffness = 2100f),
         label = "pillCorner"
     )
     Surface(
@@ -1189,7 +1189,7 @@ fun VeloTubeBottomNavBar(
     val slideOffsetPx = remember(density) { with(density) { 104.dp.toPx() } }
     val showProgress = animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.92f, stiffness = 1050f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 1900f),
         label = "floatingDockShow"
     )
 
@@ -1238,7 +1238,7 @@ fun VeloTubeBottomNavBar(
                     }
                     val pillScale by animateFloatAsState(
                         targetValue = if (selected) 1f else 0.92f,
-                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 1300f),
+                        animationSpec = spring(dampingRatio = 0.96f, stiffness = 2000f),
                         label = "tabScale_$desc"
                     )
                     Surface(
@@ -1450,24 +1450,4 @@ fun Modifier.expressivePressScale(
     }
 }
 
-fun Modifier.tactilePress(pressedScale: Float = 0.94f): Modifier = composed {
-    var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 1400f),
-        label = "tactilePressScale"
-    )
-    this
-        .pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    pressed = event.changes.any { it.pressed }
-                }
-            }
-        }
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-}
+fun Modifier.tactilePress(pressedScale: Float = 0.94f): Modifier = this

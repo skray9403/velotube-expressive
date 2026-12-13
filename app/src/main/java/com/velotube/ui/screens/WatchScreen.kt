@@ -106,6 +106,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -178,27 +180,7 @@ private fun projectMomentum(velocityPxPerSec: Float, decelRate: Float = 0.992f):
     return (velocityPxPerSec / 1000f) * decelRate / (1f - decelRate)
 }
 
-private fun Modifier.tactilePress(pressedScale: Float = 0.95f): Modifier = composed {
-    var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 1400f),
-        label = "tactileScale"
-    )
-    this
-        .pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    pressed = event.changes.any { it.pressed }
-                }
-            }
-        }
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-}
+private fun Modifier.tactilePress(pressedScale: Float = 0.95f): Modifier = this
 
 private enum class PipCorner {
     TOP_START,
@@ -339,19 +321,22 @@ fun PersistentYouTubePlayerOverlay(
         }
     }
 
-    // Keep Android 12+ auto-enter System PiP synced with live playing state
-    LaunchedEffect(activity, state.isPlaying, videoAspectRatio) {
+    var videoBoundsInWindow by remember { mutableStateOf<android.graphics.Rect?>(null) }
+
+    // Keep Android 12+ auto-enter System PiP synced with live playing state + exact sourceRectHint
+    LaunchedEffect(activity, state.isPlaying, videoAspectRatio, videoBoundsInWindow, isInSystemPip) {
         if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 val safeAr = videoAspectRatio.coerceIn(0.45f, 2.35f)
                 val rational = Rational((safeAr * 100).roundToInt(), 100)
-                activity.setPictureInPictureParams(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(rational)
-                        .setAutoEnterEnabled(state.isPlaying)
-                        .setSeamlessResizeEnabled(true)
-                        .build()
-                )
+                val builder = PictureInPictureParams.Builder()
+                    .setAspectRatio(rational)
+                    .setAutoEnterEnabled(state.isPlaying && !isInSystemPip)
+                    .setSeamlessResizeEnabled(true)
+                videoBoundsInWindow?.takeIf { !it.isEmpty }?.let { rect ->
+                    builder.setSourceRectHint(rect)
+                }
+                activity.setPictureInPictureParams(builder.build())
             }
         }
     }
@@ -798,9 +783,9 @@ fun PersistentYouTubePlayerOverlay(
     }
 
     val haptics = LocalHapticFeedback.current
-    // Calibrated snappy springs (apple-design: crisp critically-damped UI + slight bounce only on momentum flicks)
-    val snappyUiSpring = remember { spring<Float>(dampingRatio = 0.95f, stiffness = 1080f) }
-    val flingSpring = remember { spring<Float>(dampingRatio = 0.88f, stiffness = 820f) }
+    // Feather-light, critically-damped snappy springs (~140ms settle, zero sluggish weight)
+    val snappyUiSpring = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 2000f) }
+    val flingSpring = remember { spring<Float>(dampingRatio = 0.92f, stiffness = 1600f) }
 
     // Smooth snappy entrance when opening the player overlay
     val entryProgress = remember { Animatable(0f) }
@@ -816,10 +801,13 @@ fun PersistentYouTubePlayerOverlay(
     var isDraggingForFullscreen by remember { mutableStateOf(false) }
     var fullscreenThresholdCrossed by remember { mutableStateOf(false) }
 
-    // 4-corner 2D magnetic PiP docking state
+    // 4-corner 2D magnetic PiP docking state (raw float drag avoids per-touch coroutine allocations)
     var pipCorner by remember { mutableStateOf(PipCorner.BOTTOM_END) }
     val pipDragX = remember { Animatable(0f) }
     val pipDragY = remember { Animatable(0f) }
+    var isDraggingPip by remember { mutableStateOf(false) }
+    var livePipDragX by remember { mutableFloatStateOf(0f) }
+    var livePipDragY by remember { mutableFloatStateOf(0f) }
     var pipControlsVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(state.isPlayerExpanded, state.isFullscreen) {
@@ -937,7 +925,7 @@ fun PersistentYouTubePlayerOverlay(
             val pipEndXPx = with(density) { pipEndX.toPx() }
             val pipTopYPx = with(density) { pipTopY.toPx() }
             val pipBottomYPx = with(density) { pipBottomY.toPx() }
-            val entryRisePx = with(density) { 56.dp.toPx() }
+            val entryRisePx = with(density) { 24.dp.toPx() }
 
             // 1. Expanded Watch background + scrollable metadata (fades out cleanly as player morphs to PiP)
             if (!effectiveFullscreen && p < 0.99f) {
@@ -1005,65 +993,85 @@ fun PersistentYouTubePlayerOverlay(
             }
 
             // 2. The SINGLE persistent Video Surface container — 1:1 morphing + 4-corner 2D magnetic PiP
+            val pipShadowMaxPx = with(density) { 14.dp.toPx() }
             Box(
                 modifier = Modifier
                     .offset {
+                        val dragX = if (isDraggingPip) livePipDragX else pipDragX.value
+                        val dragY = if (isDraggingPip) livePipDragY else pipDragY.value
+                        val prog = collapseProgress.value.coerceIn(0f, 1f)
                         IntOffset(
-                            x = with(density) { currentPlayerX.roundToPx() } + (pipDragX.value * p).roundToInt(),
+                            x = with(density) { currentPlayerX.roundToPx() } + (dragX * prog).roundToInt(),
                             y = with(density) { currentPlayerY.roundToPx() } +
-                                (pipDragY.value * p).roundToInt() +
+                                (dragY * prog).roundToInt() +
                                 ((1f - entryProgress.value.coerceIn(0f, 1f)) * entryRisePx).roundToInt()
                         )
                     }
                     .width(currentPlayerW)
                     .height(currentPlayerH)
+                    .onGloballyPositioned { coords ->
+                        if (!isInSystemPip) {
+                            val b = coords.boundsInWindow()
+                            val rect = android.graphics.Rect(
+                                b.left.roundToInt(),
+                                b.top.roundToInt(),
+                                b.right.roundToInt(),
+                                b.bottom.roundToInt()
+                            )
+                            if (rect != videoBoundsInWindow && !rect.isEmpty) {
+                                videoBoundsInWindow = rect
+                            }
+                        }
+                    }
                     .graphicsLayer {
                         val e = entryProgress.value.coerceIn(0f, 1f)
+                        val prog = collapseProgress.value.coerceIn(0f, 1f)
                         val fs = fullscreenDragProgress.value.coerceIn(0f, 1f)
                         val fsScale = if (state.isFullscreen) {
-                            1f - (0.12f * fs)
+                            1f - (0.08f * fs)
                         } else {
-                            1f + (0.07f * fs)
+                            1f + (0.04f * fs)
                         }
                         val fsTransY = if (state.isFullscreen) {
-                            fs * 110f
+                            fs * 72f
                         } else {
-                            -fs * 28f
+                            -fs * 18f
                         }
-                        val s = (0.96f + (0.04f * e)) * fsScale
+                        val s = (0.985f + (0.015f * e)) * fsScale
                         scaleX = s
                         scaleY = s
                         translationY = fsTransY
                         alpha = e
+                        shadowElevation = if (effectiveFullscreen) 0f else pipShadowMaxPx * prog
+                        shape = RoundedCornerShape(currentCorner)
+                        clip = true
                     }
-                    .shadow(
-                        elevation = lerp(0.dp, 18.dp, p),
-                        shape = RoundedCornerShape(currentCorner),
-                        clip = false
-                    )
-                    .clip(RoundedCornerShape(currentCorner))
                     .background(Color.Black)
                     .pointerInput(state.isFullscreen, state.isPlayerExpanded, isScreenLocked, pipCorner) {
                         if (!state.isPlayerExpanded && !state.isFullscreen) {
-                            // Free 2D drag with velocity-projected 4-corner magnetic spring snap
+                            // Free 2D drag with zero per-touch coroutine allocation + velocity-projected corner snap
                             val tracker = VelocityTracker()
                             detectDragGestures(
                                 onDragStart = {
                                     tracker.resetTracking()
+                                    isDraggingPip = true
+                                    livePipDragX = pipDragX.value
+                                    livePipDragY = pipDragY.value
                                     pipControlsVisible = true
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     tracker.addPosition(change.uptimeMillis, change.position)
-                                    scope.launch {
-                                        pipDragX.snapTo(pipDragX.value + dragAmount.x)
-                                        pipDragY.snapTo(pipDragY.value + dragAmount.y)
-                                    }
+                                    livePipDragX += dragAmount.x
+                                    livePipDragY += dragAmount.y
                                 },
                                 onDragEnd = {
                                     val vel = tracker.calculateVelocity()
-                                    val curX = with(density) { targetPipX.toPx() } + pipDragX.value
-                                    val curY = with(density) { targetPipY.toPx() } + pipDragY.value
+                                    val curX = with(density) { targetPipX.toPx() } + livePipDragX
+                                    val curY = with(density) { targetPipY.toPx() } + livePipDragY
+                                    isDraggingPip = false
+                                    livePipDragX = 0f
+                                    livePipDragY = 0f
                                     val projX = curX + projectMomentum(vel.x)
                                     val projY = curY + projectMomentum(vel.y)
 
@@ -1099,8 +1107,19 @@ fun PersistentYouTubePlayerOverlay(
                                     }
                                 },
                                 onDragCancel = {
-                                    scope.launch { pipDragX.animateTo(0f, animationSpec = snappyUiSpring) }
-                                    scope.launch { pipDragY.animateTo(0f, animationSpec = snappyUiSpring) }
+                                    val startX = livePipDragX
+                                    val startY = livePipDragY
+                                    isDraggingPip = false
+                                    livePipDragX = 0f
+                                    livePipDragY = 0f
+                                    scope.launch {
+                                        pipDragX.snapTo(startX)
+                                        pipDragX.animateTo(0f, animationSpec = snappyUiSpring)
+                                    }
+                                    scope.launch {
+                                        pipDragY.snapTo(startY)
+                                        pipDragY.animateTo(0f, animationSpec = snappyUiSpring)
+                                    }
                                 }
                             )
                         } else {
