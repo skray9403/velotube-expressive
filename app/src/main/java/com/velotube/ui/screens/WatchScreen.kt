@@ -1052,9 +1052,12 @@ fun PersistentYouTubePlayerOverlay(
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-                                    livePipDragX += dragAmount.x
-                                    livePipDragY += dragAmount.y
+                                    tracker.addPosition(
+                                        change.uptimeMillis,
+                                        Offset(change.position.x * pipScaleX, change.position.y * pipScaleY)
+                                    )
+                                    livePipDragX += dragAmount.x * pipScaleX
+                                    livePipDragY += dragAmount.y * pipScaleY
                                 },
                                 onDragEnd = {
                                     val vel = tracker.calculateVelocity()
