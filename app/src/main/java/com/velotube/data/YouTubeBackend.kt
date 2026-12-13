@@ -666,7 +666,7 @@ object YouTubeBackend {
                     connectTimeout = 9000
                     readTimeout = 9000
                     setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", USER_AGENT)
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36")
                     setRequestProperty("Cookie", cookies)
                     setRequestProperty("Authorization", authHeader)
                     setRequestProperty("Origin", "https://www.youtube.com")
@@ -727,17 +727,26 @@ object YouTubeBackend {
                             val age = extractRunsText(vr.optJSONObject("publishedTimeText")).ifBlank { "For you" }
                             val dur = parseDurationSeconds(extractRunsText(vr.optJSONObject("lengthText"))).coerceAtLeast(60)
                             val thumb = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                            val accent = palette[kotlin.math.abs(chId.hashCode()) % palette.size]
+                            val is4k = title.contains("4K", true) || title.contains("HDR", true)
                             targetList += Video(
                                 id = vid,
-                                title = title,
                                 channelId = chId,
-                                viewsLabel = views,
-                                publishedLabel = age,
+                                title = title,
                                 durationSec = dur,
+                                initialProgress = 0f,
+                                viewsLabel = views,
+                                ageLabel = age,
                                 isToday = age.contains("hour", true) || age.contains("min", true),
-                                isFourKHdr = title.contains("4K", true) || title.contains("HDR", true),
+                                is4kHdr = is4k,
                                 isLongForm = dur >= 1200,
-                                description = "$title — $chName",
+                                tag = if (is4k) "4K HDR" else "HD",
+                                qualityBadge = if (is4k) "4K HDR" else "YouTube HD",
+                                likesCount = 0,
+                                dislikesCount = 0,
+                                captionLine = "Live captions available in player",
+                                artworkGradient = listOf(accent, Color(0xFF121216)),
+                                ambientGlow = accent,
                                 thumbnailUrl = thumb,
                                 isRealYouTube = true
                             )
