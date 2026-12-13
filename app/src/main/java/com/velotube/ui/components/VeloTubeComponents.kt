@@ -1210,24 +1210,21 @@ fun VeloTubeBottomNavBar(
             .graphicsLayer {
                 val p = showProgress.value
                 translationY = (1f - p) * slideOffsetPx
-                val s = 0.86f + (0.14f * p)
-                scaleX = s
-                scaleY = s
                 alpha = p.coerceIn(0f, 1f)
             }
     ) {
         Surface(
-            color = Color(0xF0121216),
+            color = Color(0xE6141418),
             shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
-            shadowElevation = 16.dp
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
+            shadowElevation = 0.dp
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
-                    .height(52.dp)
-                    .padding(horizontal = 6.dp)
+                    .height(46.dp)
+                    .padding(horizontal = 5.dp)
             ) {
                 tabs.forEach { (route, icon, desc) ->
                     val selected = when (route) {
@@ -1252,8 +1249,8 @@ fun VeloTubeBottomNavBar(
                         contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.72f),
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
-                            .height(40.dp)
-                            .width(56.dp)
+                            .height(36.dp)
+                            .width(52.dp)
                             .tactilePress(0.84f)
                             .graphicsLayer {
                                 scaleX = pillScale
@@ -1264,7 +1261,7 @@ fun VeloTubeBottomNavBar(
                             Icon(
                                 imageVector = icon,
                                 contentDescription = desc,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

@@ -888,11 +888,11 @@ fun PersistentYouTubePlayerOverlay(
             val expandedPlayerH = if (effectiveFullscreen) screenH else screenW * (9f / 16f)
             val expandedPlayerY = if (effectiveFullscreen) 0.dp else statusBarTop
 
-            // Floating 16:9 PiP card cleanly clearing both status bar and bottom navigation bar
-            val pipW = 204.dp
-            val pipH = 115.dp
+            // Floating PiP card matched to live video aspect ratio, clearing top header + filter chips and bottom bar
+            val pipW = 196.dp
+            val pipH = (pipW / videoAspectRatio.coerceIn(1.33f, 2.2f)).coerceIn(92.dp, 128.dp)
             val pipMarginH = 12.dp
-            val pipTopY = statusBarTop + 12.dp
+            val pipTopY = statusBarTop + 96.dp
             val pipBottomY = (screenH - pipH - navBarBottom - 76.dp).coerceAtLeast(pipTopY)
             val pipStartX = pipMarginH
             val pipEndX = (screenW - pipW - pipMarginH).coerceAtLeast(pipStartX)
@@ -2043,18 +2043,36 @@ fun PersistentYouTubePlayerOverlay(
                                         onDismiss()
                                     },
                                     colors = IconButtonDefaults.iconButtonColors(
-                                        containerColor = Color.Black.copy(alpha = 0.55f),
+                                        containerColor = Color.Black.copy(alpha = 0.62f),
                                         contentColor = Color.White
                                     ),
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .size(28.dp)
+                                        .padding(12.dp)
+                                        .size(58.dp)
                                 ) {
                                     Icon(
                                         imageVector = VeloIcons.Close,
                                         contentDescription = "Close mini player",
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onExpand() },
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = Color.Black.copy(alpha = 0.62f),
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(12.dp)
+                                        .size(58.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = VeloIcons.Fullscreen,
+                                        contentDescription = "Expand player",
+                                        modifier = Modifier.size(30.dp)
                                     )
                                 }
 
@@ -2064,18 +2082,17 @@ fun PersistentYouTubePlayerOverlay(
                                         onTogglePlayPause()
                                     },
                                     colors = IconButtonDefaults.iconButtonColors(
-                                        containerColor = Color.Black.copy(alpha = 0.55f),
+                                        containerColor = Color.Black.copy(alpha = 0.66f),
                                         contentColor = Color.White
                                     ),
                                     modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(6.dp)
-                                        .size(32.dp)
+                                        .align(Alignment.Center)
+                                        .size(76.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
                                         contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(42.dp)
                                     )
                                 }
                             }

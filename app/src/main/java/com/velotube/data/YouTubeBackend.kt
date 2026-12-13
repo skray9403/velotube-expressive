@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.velotube.model.Channel
+import com.velotube.model.Playlist
 import com.velotube.model.SponsorSegment
 import com.velotube.model.Video
 import com.velotube.model.VideoComment
@@ -80,6 +81,14 @@ data class ResolvedStream(
     val qualityLabel: String,
     val durationSec: Int,
     val userAgent: String
+)
+
+
+data class AuthenticatedAccountSync(
+    val homeVideos: List<Video> = emptyList(),
+    val channels: List<Channel> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val historyVideoIds: List<String> = emptyList()
 )
 
 object YouTubeBackend {
@@ -636,6 +645,181 @@ object YouTubeBackend {
         } catch (_: Exception) {
             null
         }
+    }
+
+
+    suspend fun fetchAuthenticatedAccountSync(
+        cookies: String,
+        authHeader: String
+    ): AuthenticatedAccountSync = withContext(Dispatchers.IO) {
+        val homeVideos = mutableListOf<Video>()
+        val channelsById = linkedMapOf<String, Channel>()
+        val playlistsById = linkedMapOf<String, Playlist>()
+        val historyIds = mutableListOf<String>()
+
+        fun postAuthBrowse(browseId: String): JSONObject? {
+            return try {
+                val conn = (URL("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                    .openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 9000
+                    readTimeout = 9000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("User-Agent", USER_AGENT)
+                    setRequestProperty("Cookie", cookies)
+                    setRequestProperty("Authorization", authHeader)
+                    setRequestProperty("Origin", "https://www.youtube.com")
+                    setRequestProperty("X-Origin", "https://www.youtube.com")
+                }
+                val payload = """{"browseId":"$browseId","context":{"client":{"clientName":"WEB","clientVersion":"2.20250312.00.00","hl":"en","gl":"US"}}}"""
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode !in 200..299) return null
+                val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                JSONObject(raw)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val palette = listOf(
+            Color(0xFFE53935), Color(0xFF1E88E5), Color(0xFF43A047),
+            Color(0xFFFB8C00), Color(0xFF8E24AA), Color(0xFF00ACC1)
+        )
+
+        fun collectVideos(node: Any?, targetList: MutableList<Video>, maxItems: Int) {
+            if (targetList.size >= maxItems) return
+            when (node) {
+                is JSONObject -> {
+                    val vr = node.optJSONObject("videoRenderer")
+                    if (vr != null) {
+                        val vid = vr.optString("videoId")
+                        val title = extractRunsText(vr.optJSONObject("title"))
+                        if (vid.length == 11 && title.isNotBlank() && targetList.none { it.id == vid }) {
+                            val chName = extractRunsText(vr.optJSONObject("ownerText"))
+                                .ifBlank { extractRunsText(vr.optJSONObject("longBylineText")) }
+                                .ifBlank { "YouTube" }
+                            val chId = extractChannelId(vr.optJSONObject("ownerText"))
+                                .ifBlank { extractChannelId(vr.optJSONObject("longBylineText")) }
+                                .ifBlank { "yt_${chName.lowercase().replace(Regex("[^a-z0-9]"), "")}" }
+                            val avatar = vr.optJSONObject("channelThumbnailSupportedRenderers")
+                                ?.optJSONObject("channelThumbnailWithLinkRenderer")
+                                ?.optJSONObject("thumbnail")
+                                ?.optJSONArray("thumbnails")
+                                ?.optJSONObject(0)?.optString("url")
+                                ?.takeIf { it.isNotBlank() }
+                            if (!channelsById.containsKey(chId)) {
+                                val initials = chName.split(" ").filter { it.isNotBlank() }
+                                    .take(2).joinToString("") { it.first().uppercase() }.ifBlank { "YT" }
+                                channelsById[chId] = Channel(
+                                    id = chId,
+                                    name = chName,
+                                    handle = "@${chName.lowercase().replace(Regex("[^a-z0-9]"), "")}",
+                                    initials = initials,
+                                    subscriberCount = "YouTube",
+                                    accentColor = palette[kotlin.math.abs(chId.hashCode()) % palette.size],
+                                    avatarUrl = avatar
+                                )
+                            }
+                            val views = extractRunsText(vr.optJSONObject("shortViewCountText"))
+                                .ifBlank { extractRunsText(vr.optJSONObject("viewCountText")) }
+                                .ifBlank { "Recommended" }
+                            val age = extractRunsText(vr.optJSONObject("publishedTimeText")).ifBlank { "For you" }
+                            val dur = parseDurationSeconds(extractRunsText(vr.optJSONObject("lengthText"))).coerceAtLeast(60)
+                            val thumb = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                            targetList += Video(
+                                id = vid,
+                                title = title,
+                                channelId = chId,
+                                viewsLabel = views,
+                                publishedLabel = age,
+                                durationSec = dur,
+                                isToday = age.contains("hour", true) || age.contains("min", true),
+                                isFourKHdr = title.contains("4K", true) || title.contains("HDR", true),
+                                isLongForm = dur >= 1200,
+                                description = "$title — $chName",
+                                thumbnailUrl = thumb,
+                                isRealYouTube = true
+                            )
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        collectVideos(node.opt(keys.next()), targetList, maxItems)
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        collectVideos(node.opt(i), targetList, maxItems)
+                    }
+                }
+            }
+        }
+
+        fun collectPlaylists(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    val pr = node.optJSONObject("gridPlaylistRenderer")
+                        ?: node.optJSONObject("playlistRenderer")
+                    if (pr != null) {
+                        val pid = pr.optString("playlistId")
+                        val title = extractRunsText(pr.optJSONObject("title"))
+                        if (pid.isNotBlank() && title.isNotBlank() && !playlistsById.containsKey(pid)) {
+                            val firstVid = pr.optJSONObject("navigationEndpoint")
+                                ?.optJSONObject("watchEndpoint")
+                                ?.optString("videoId")
+                                ?.takeIf { it.length == 11 }
+                            playlistsById[pid] = Playlist(
+                                id = pid,
+                                name = title,
+                                videoIds = listOfNotNull(firstVid)
+                            )
+                        }
+                    }
+                    val lockup = node.optJSONObject("lockupViewModel")
+                    if (lockup != null && lockup.optString("contentType").contains("PLAYLIST", true)) {
+                        val pid = lockup.optString("contentId")
+                        val title = lockup.optJSONObject("metadata")
+                            ?.optJSONObject("lockupMetadataViewModel")
+                            ?.optJSONObject("title")
+                            ?.optString("content")
+                            .orEmpty()
+                        if (pid.isNotBlank() && title.isNotBlank() && !playlistsById.containsKey(pid)) {
+                            playlistsById[pid] = Playlist(id = pid, name = title, videoIds = emptyList())
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        collectPlaylists(node.opt(keys.next()))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        collectPlaylists(node.opt(i))
+                    }
+                }
+            }
+        }
+
+        postAuthBrowse("FEwhat_to_watch")?.let { rootJson ->
+            collectVideos(rootJson, homeVideos, maxItems = 24)
+        }
+        postAuthBrowse("FElibrary")?.let { libJson ->
+            collectPlaylists(libJson)
+            val libVids = mutableListOf<Video>()
+            collectVideos(libJson, libVids, maxItems = 15)
+            libVids.forEach { v ->
+                historyIds += v.id
+                if (homeVideos.none { it.id == v.id }) homeVideos += v
+            }
+        }
+
+        AuthenticatedAccountSync(
+            homeVideos = homeVideos,
+            channels = channelsById.values.toList(),
+            playlists = playlistsById.values.toList(),
+            historyVideoIds = historyIds
+        )
     }
 
 }

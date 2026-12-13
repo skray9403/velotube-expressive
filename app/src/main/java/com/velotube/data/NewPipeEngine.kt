@@ -1,5 +1,6 @@
 package com.velotube.data
 
+import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
@@ -158,7 +159,12 @@ object NewPipeEngine {
         private set
 
     fun setYouTubeCookies(cookies: String?) {
-        youtubeCookies = cookies?.takeIf { it.isNotBlank() }
+        val cleaned = cookies?.trim()?.takeIf { it.isNotBlank() }
+        youtubeCookies = cleaned
+        appContext?.getSharedPreferences("velotube_auth", Context.MODE_PRIVATE)?.edit()?.apply {
+            if (cleaned != null) putString("yt_cookies", cleaned) else remove("yt_cookies")
+            apply()
+        }
         playbackCache.clear()
     }
 
@@ -186,6 +192,41 @@ object NewPipeEngine {
             if (!aUrl.isNullOrBlank()) {
                 VeloTubeMediaCache.prefetchFirstBytes(aUrl, playback.userAgent, 128L * 1024L)
             }
+        }
+    }
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun initAuthPersistence(context: Context) {
+        appContext = context.applicationContext
+        val saved = context.applicationContext
+            .getSharedPreferences("velotube_auth", Context.MODE_PRIVATE)
+            .getString("yt_cookies", null)
+        if (!saved.isNullOrBlank() && youtubeCookies.isNullOrBlank()) {
+            youtubeCookies = saved
+        }
+    }
+
+    val currentCookies: String?
+        get() = youtubeCookies
+
+    fun buildAuthHeader(): String? {
+        val raw = youtubeCookies?.takeIf { it.isNotBlank() } ?: return null
+        return try {
+            val map = raw.split(";").mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx > 0) part.substring(0, idx).trim() to part.substring(idx + 1).trim() else null
+            }.toMap()
+            val sapisid = map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: return null
+            val ts = System.currentTimeMillis() / 1000L
+            val input = "$ts $sapisid https://www.youtube.com"
+            val digest = MessageDigest.getInstance("SHA-1")
+                .digest(input.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            "SAPISIDHASH ${ts}_$digest"
+        } catch (_: Exception) {
+            null
         }
     }
 

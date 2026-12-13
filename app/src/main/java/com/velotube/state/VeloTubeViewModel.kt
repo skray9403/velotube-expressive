@@ -268,6 +268,9 @@ class VeloTubeViewModel : ViewModel() {
             if (signedIn) "YouTube Premium session active — 1080p Enhanced bitrate enabled"
             else "Signed out of YouTube session"
         )
+        if (signedIn) {
+            refreshYouTubeFeed(silent = false)
+        }
         val activeId = _uiState.value.activeVideoId
         if (activeId != null) {
             _uiState.update { it.copy(extractedPlayback = null) }
@@ -436,13 +439,42 @@ class VeloTubeViewModel : ViewModel() {
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true, lastSyncedLabel = "Syncing") }
-            val liveVideos = YouTubeBackend.fetchSubscriptionsFeed(_uiState.value.channels.take(4))
+            val cookies = NewPipeEngine.currentCookies
+            val authHeader = NewPipeEngine.buildAuthHeader()
+            val authSync = if (!cookies.isNullOrBlank() && !authHeader.isNullOrBlank()) {
+                YouTubeBackend.fetchAuthenticatedAccountSync(cookies, authHeader)
+            } else null
+
+            val rssVideos = if (authSync == null || authSync.homeVideos.isEmpty()) {
+                YouTubeBackend.fetchSubscriptionsFeed(_uiState.value.channels.take(4))
+            } else emptyList()
+
+            val liveVideos = if (authSync != null && authSync.homeVideos.isNotEmpty()) {
+                authSync.homeVideos
+            } else {
+                rssVideos
+            }
             _uiState.update { state ->
-                val merged = if (liveVideos.isNotEmpty()) liveVideos else state.videos
+                val mergedVideos = if (liveVideos.isNotEmpty()) liveVideos else state.videos
+                val mergedChannels = if (authSync != null && authSync.channels.isNotEmpty()) {
+                    val existingIds = state.channels.map { it.id }.toSet()
+                    state.channels + authSync.channels.filter { it.id !in existingIds }
+                } else state.channels
+                val mergedPlaylists = if (authSync != null && authSync.playlists.isNotEmpty()) {
+                    val existingIds = state.playlists.map { it.id }.toSet()
+                    authSync.playlists + state.playlists.filter { it.id !in existingIds }
+                } else state.playlists
                 state.copy(
-                    videos = merged,
+                    videos = mergedVideos,
+                    channels = mergedChannels,
+                    playlists = mergedPlaylists,
+                    isYouTubePremiumSignedIn = NewPipeEngine.isSignedInWithPremiumCookies,
                     isSyncing = false,
-                    lastSyncedLabel = if (liveVideos.isNotEmpty()) "Live" else "Synced"
+                    lastSyncedLabel = when {
+                        authSync != null && authSync.homeVideos.isNotEmpty() -> "Account Synced"
+                        liveVideos.isNotEmpty() -> "Live"
+                        else -> "Synced"
+                    }
                 )
             }
             if (liveVideos.isNotEmpty() && _uiState.value.settings.http3CronetPrewarm) {
