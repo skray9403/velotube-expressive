@@ -1309,8 +1309,8 @@ fun PersistentYouTubePlayerOverlay(
                         Modifier.fillMaxSize()
                     } else {
                         // Compute exact Fit inside container: match height if container is wider than video, else match width
-                        val containerAr = if (currentPlayerH.value > 0f) {
-                            currentPlayerW.value / currentPlayerH.value
+                        val containerAr = if ((if (effectiveFullscreen) screenH else expandedPlayerH).value > 0f) {
+                            (if (effectiveFullscreen) screenW else expandedPlayerW).value / (if (effectiveFullscreen) screenH else expandedPlayerH).value
                         } else 16f / 9f
                         if (containerAr > safeAr) {
                             Modifier
