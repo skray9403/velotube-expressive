@@ -4,6 +4,7 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -295,25 +296,24 @@ private fun RouteScaffold(
             .nestedScroll(dockScrollConnection)
             .padding(top = innerPadding.calculateTopPadding())
 
-        val spatialIntSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-        val fastFloatSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
-        val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+        val baseRoute = if (route is VeloTubeRoute.Watch) VeloTubeRoute.Home else route
+        val fastSlide = tween<IntOffset>(durationMillis = 180)
+        val fastFade = tween<Float>(durationMillis = 130)
 
         AnimatedContent(
-            targetState = route,
+            targetState = baseRoute,
             transitionSpec = {
                 when {
                     targetState is VeloTubeRoute.ChannelDetail || targetState is VeloTubeRoute.Settings -> {
-                        (slideInHorizontally(spatialIntSpec) { it / 4 } + fadeIn(effectsSpec)) togetherWith
-                            (slideOutHorizontally(spatialIntSpec) { -it / 8 } + fadeOut(effectsSpec))
+                        (slideInHorizontally(fastSlide) { it / 5 } + fadeIn(fastFade)) togetherWith
+                            (slideOutHorizontally(fastSlide) { -it / 10 } + fadeOut(fastFade))
                     }
                     initialState is VeloTubeRoute.ChannelDetail || initialState is VeloTubeRoute.Settings -> {
-                        (slideInHorizontally(spatialIntSpec) { -it / 8 } + fadeIn(effectsSpec)) togetherWith
-                            (slideOutHorizontally(spatialIntSpec) { it / 4 } + fadeOut(effectsSpec))
+                        (slideInHorizontally(fastSlide) { -it / 10 } + fadeIn(fastFade)) togetherWith
+                            (slideOutHorizontally(fastSlide) { it / 5 } + fadeOut(fastFade))
                     }
                     else -> {
-                        (fadeIn(effectsSpec) + scaleIn(initialScale = 0.98f, animationSpec = fastFloatSpec)) togetherWith
-                            fadeOut(effectsSpec)
+                        fadeIn(fastFade) togetherWith fadeOut(fastFade)
                     }
                 }
             },

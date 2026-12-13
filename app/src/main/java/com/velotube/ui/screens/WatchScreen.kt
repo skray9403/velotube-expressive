@@ -8,7 +8,7 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.audiofx.LoudnessEnhancer
 import android.util.Log
-import android.view.SurfaceView
+import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -95,6 +95,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -105,6 +106,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -176,7 +178,7 @@ import kotlin.math.roundToInt
 
 private const val PLAYER_TAG = "VeloTubePlayer"
 
-private fun projectMomentum(velocityPxPerSec: Float, decelRate: Float = 0.992f): Float {
+private fun projectMomentum(velocityPxPerSec: Float, decelRate: Float = 0.9945f): Float {
     return (velocityPxPerSec / 1000f) * decelRate / (1f - decelRate)
 }
 
@@ -273,7 +275,6 @@ fun PersistentYouTubePlayerOverlay(
     var videoHeightPx by remember { mutableIntStateOf(0) }
     var videoFps by remember { mutableFloatStateOf(0f) }
     var selectedQualityFps by remember { mutableIntStateOf(0) }
-    var videoSurfaceView by remember { mutableStateOf<SurfaceView?>(null) }
     var forceSafeFallback by remember { mutableStateOf(false) }
     var activeVideoCodec by remember { mutableStateOf("") }
     var activeVideoBitrateBps by remember { mutableIntStateOf(0) }
@@ -672,7 +673,6 @@ fun PersistentYouTubePlayerOverlay(
         state.isFullscreen,
         controlsVisible,
         state.settings.matchDisplayRefreshRate,
-        videoSurfaceView
     ) {
         val enabled = state.settings.matchDisplayRefreshRate
         exoPlayer.videoChangeFrameRateStrategy = if (enabled) {
@@ -682,7 +682,6 @@ fun PersistentYouTubePlayerOverlay(
         }
         val window = activity?.window
         val effectiveFps = videoFps.takeIf { it > 1f } ?: selectedQualityFps.toFloat()
-        val surface = videoSurfaceView?.holder?.surface
 
         if (window != null) {
             val targetHz = if (enabled && state.isPlaying && effectiveFps >= 15f) {
@@ -730,20 +729,7 @@ fun PersistentYouTubePlayerOverlay(
                 lp.preferredRefreshRate = targetHz
                 window.attributes = lp
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && surface != null && surface.isValid) {
-                runCatching {
-                    val surfaceFps = if (enabled && state.isPlaying && effectiveFps >= 15f) effectiveFps else 0f
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        surface.setFrameRate(
-                            surfaceFps,
-                            android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                            android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
-                        )
-                    } else {
-                        surface.setFrameRate(surfaceFps, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
-                    }
-                }
-            }
+
         }
         onDispose {
             if (window != null && window.attributes.preferredRefreshRate != 0f) {
@@ -751,11 +737,7 @@ fun PersistentYouTubePlayerOverlay(
                 lp.preferredRefreshRate = 0f
                 window.attributes = lp
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && surface != null && surface.isValid) {
-                runCatching {
-                    surface.setFrameRate(0f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-                }
-            }
+
         }
     }
 
@@ -783,9 +765,9 @@ fun PersistentYouTubePlayerOverlay(
     }
 
     val haptics = LocalHapticFeedback.current
-    // Feather-light, critically-damped snappy springs (~140ms settle, zero sluggish weight)
-    val snappyUiSpring = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 2000f) }
-    val flingSpring = remember { spring<Float>(dampingRatio = 0.92f, stiffness = 1600f) }
+    // Fluid, effortless iOS/YouTube-style springs (responsive glide, zero stiff robotic snap)
+    val snappyUiSpring = remember { spring<Float>(dampingRatio = 0.88f, stiffness = 580f) }
+    val flingSpring = remember { spring<Float>(dampingRatio = 0.82f, stiffness = 380f) }
 
     // Smooth snappy entrance when opening the player overlay
     val entryProgress = remember { Animatable(0f) }
@@ -851,7 +833,9 @@ fun PersistentYouTubePlayerOverlay(
         }
     }
 
-    val p = collapseProgress.value.coerceIn(0f, 1f)
+    val isCollapsed by remember { derivedStateOf { collapseProgress.value >= 0.99f } }
+    val isPipPhase by remember { derivedStateOf { collapseProgress.value > 0.5f } }
+    val isExpandedPhase by remember { derivedStateOf { collapseProgress.value < 0.25f } }
     val progress = if (liveDurationMs > 0L) {
         (livePositionMs.toFloat() / liveDurationMs.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -915,11 +899,15 @@ fun PersistentYouTubePlayerOverlay(
                 PipCorner.BOTTOM_START, PipCorner.BOTTOM_END -> pipBottomY
             }
 
-            val currentPlayerW = if (effectiveFullscreen) screenW else lerp(expandedPlayerW, pipW, p)
-            val currentPlayerH = if (effectiveFullscreen) screenH else lerp(expandedPlayerH, pipH, p)
-            val currentPlayerX = if (effectiveFullscreen) 0.dp else lerp(0.dp, targetPipX, p)
-            val currentPlayerY = if (effectiveFullscreen) 0.dp else lerp(expandedPlayerY, targetPipY, p)
-            val currentCorner = if (effectiveFullscreen) 0.dp else lerp(0.dp, 18.dp, p)
+            val expandedPlayerWPx = with(density) { expandedPlayerW.toPx().coerceAtLeast(1f) }
+            val expandedPlayerHPx = with(density) { expandedPlayerH.toPx().coerceAtLeast(1f) }
+            val expandedPlayerYPx = with(density) { expandedPlayerY.toPx() }
+            val pipWPx = with(density) { pipW.toPx() }
+            val pipHPx = with(density) { pipH.toPx() }
+            val targetPipXPx = with(density) { targetPipX.toPx() }
+            val targetPipYPx = with(density) { targetPipY.toPx() }
+            val pipScaleX = (pipWPx / expandedPlayerWPx).coerceIn(0.25f, 1f)
+            val pipScaleY = (pipHPx / expandedPlayerHPx).coerceIn(0.25f, 1f)
             val dragRangePx = with(density) { (pipBottomY - expandedPlayerY).toPx().coerceAtLeast(240f) }
             val pipStartXPx = with(density) { pipStartX.toPx() }
             val pipEndXPx = with(density) { pipEndX.toPx() }
@@ -928,7 +916,7 @@ fun PersistentYouTubePlayerOverlay(
             val entryRisePx = with(density) { 24.dp.toPx() }
 
             // 1. Expanded Watch background + scrollable metadata (fades out cleanly as player morphs to PiP)
-            if (!effectiveFullscreen && p < 0.99f) {
+            if (!effectiveFullscreen && !isCollapsed) {
                 Surface(
                     color = MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.onBackground,
@@ -984,7 +972,7 @@ fun PersistentYouTubePlayerOverlay(
                                     .weight(1f)
                                     .fillMaxWidth()
                                     .graphicsLayer {
-                                        translationY = p * 90f
+                                        translationY = collapseProgress.value * 90f
                                     }
                             )
                         }
@@ -992,23 +980,13 @@ fun PersistentYouTubePlayerOverlay(
                 }
             }
 
-            // 2. The SINGLE persistent Video Surface container — 1:1 morphing + 4-corner 2D magnetic PiP
+            // 2. The SINGLE persistent Video Texture container — 100% GPU-driven morph + fluid 4-corner PiP
             val pipShadowMaxPx = with(density) { 14.dp.toPx() }
+            val pipCornerShape = remember { RoundedCornerShape(28.dp) }
             Box(
                 modifier = Modifier
-                    .offset {
-                        val dragX = if (isDraggingPip) livePipDragX else pipDragX.value
-                        val dragY = if (isDraggingPip) livePipDragY else pipDragY.value
-                        val prog = collapseProgress.value.coerceIn(0f, 1f)
-                        IntOffset(
-                            x = with(density) { currentPlayerX.roundToPx() } + (dragX * prog).roundToInt(),
-                            y = with(density) { currentPlayerY.roundToPx() } +
-                                (dragY * prog).roundToInt() +
-                                ((1f - entryProgress.value.coerceIn(0f, 1f)) * entryRisePx).roundToInt()
-                        )
-                    }
-                    .width(currentPlayerW)
-                    .height(currentPlayerH)
+                    .width(if (effectiveFullscreen) screenW else expandedPlayerW)
+                    .height(if (effectiveFullscreen) screenH else expandedPlayerH)
                     .onGloballyPositioned { coords ->
                         if (!isInSystemPip) {
                             val b = coords.boundsInWindow()
@@ -1025,7 +1003,9 @@ fun PersistentYouTubePlayerOverlay(
                     }
                     .graphicsLayer {
                         val e = entryProgress.value.coerceIn(0f, 1f)
-                        val prog = collapseProgress.value.coerceIn(0f, 1f)
+                        val prog = if (effectiveFullscreen) 0f else collapseProgress.value.coerceIn(0f, 1f)
+                        val dragX = if (isDraggingPip) livePipDragX else pipDragX.value
+                        val dragY = if (isDraggingPip) livePipDragY else pipDragY.value
                         val fs = fullscreenDragProgress.value.coerceIn(0f, 1f)
                         val fsScale = if (state.isFullscreen) {
                             1f - (0.08f * fs)
@@ -1037,14 +1017,25 @@ fun PersistentYouTubePlayerOverlay(
                         } else {
                             -fs * 18f
                         }
-                        val s = (0.985f + (0.015f * e)) * fsScale
-                        scaleX = s
-                        scaleY = s
-                        translationY = fsTransY
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        val entryScale = 0.985f + (0.015f * e)
+                        scaleX = (1f + (pipScaleX - 1f) * prog) * entryScale * fsScale
+                        scaleY = (1f + (pipScaleY - 1f) * prog) * entryScale * fsScale
+                        translationX = if (effectiveFullscreen) 0f else (targetPipXPx * prog) + (dragX * prog)
+                        translationY = if (effectiveFullscreen) {
+                            fsTransY
+                        } else {
+                            expandedPlayerYPx + (targetPipYPx - expandedPlayerYPx) * prog +
+                                (dragY * prog) + ((1f - e) * entryRisePx) + fsTransY
+                        }
                         alpha = e
                         shadowElevation = if (effectiveFullscreen) 0f else pipShadowMaxPx * prog
-                        shape = RoundedCornerShape(currentCorner)
-                        clip = true
+                        if (!effectiveFullscreen && prog > 0.02f) {
+                            shape = pipCornerShape
+                            clip = true
+                        } else {
+                            clip = false
+                        }
                     }
                     .background(Color.Black)
                     .pointerInput(state.isFullscreen, state.isPlayerExpanded, isScreenLocked, pipCorner) {
@@ -1264,10 +1255,10 @@ fun PersistentYouTubePlayerOverlay(
                             )
                         }
                     }
-                    .pointerInput(video.id, p > 0.5f, isScreenLocked, state.isPlaying, state.playbackSpeed, isInSystemPip) {
+                    .pointerInput(video.id, isPipPhase, isScreenLocked, state.isPlaying, state.playbackSpeed, isInSystemPip) {
                         detectTapGestures(
                             onPress = {
-                                if (p < 0.25f && !isScreenLocked && !isInSystemPip && state.isPlaying) {
+                                if (isExpandedPhase && !isScreenLocked && !isInSystemPip && state.isPlaying) {
                                     val boostJob = scope.launch {
                                         delay(260L)
                                         isBoost2xActive = true
@@ -1286,7 +1277,7 @@ fun PersistentYouTubePlayerOverlay(
                                 }
                             },
                             onTap = {
-                                if (p > 0.5f) {
+                                if (isPipPhase) {
                                     onExpand()
                                 } else if (isScreenLocked) {
                                     showUnlockHint = true
@@ -1295,7 +1286,7 @@ fun PersistentYouTubePlayerOverlay(
                                 }
                             },
                             onDoubleTap = { offset ->
-                                if (p > 0.5f || isScreenLocked) return@detectTapGestures
+                                if (isPipPhase || isScreenLocked) return@detectTapGestures
                                 val isRight = offset.x > size.width / 2f
                                 val deltaMs = if (isRight) 10_000L else -10_000L
                                 val nextPos = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, liveDurationMs)
@@ -1331,21 +1322,13 @@ fun PersistentYouTubePlayerOverlay(
 
                     AndroidView(
                         factory = { ctx ->
-                            SurfaceView(ctx).apply {
-                                videoSurfaceView = this
-                                exoPlayer.setVideoSurfaceView(this)
+                            TextureView(ctx).apply {
+                                isOpaque = true
+                                exoPlayer.setVideoTextureView(this)
                             }
                         },
-                        update = { sv ->
-                            val wantOverlay = p > 0.5f
-                            if (sv.tag != wantOverlay) {
-                                sv.tag = wantOverlay
-                                sv.setZOrderMediaOverlay(wantOverlay)
-                            }
-                        },
-                        onRelease = { sv ->
-                            if (videoSurfaceView === sv) videoSurfaceView = null
-                            exoPlayer.clearVideoSurfaceView(sv)
+                        onRelease = { tv ->
+                            exoPlayer.clearVideoTextureView(tv)
                         },
                         modifier = textureModifier
                     )
@@ -1367,14 +1350,14 @@ fun PersistentYouTubePlayerOverlay(
                         CircularProgressIndicator(
                             color = MaterialTheme.colorScheme.primary,
                             strokeWidth = 3.dp,
-                            modifier = Modifier.size(if (p > 0.5f) 24.dp else 40.dp)
+                            modifier = Modifier.size(if (isPipPhase) 48.dp else 40.dp)
                         )
                     }
                 }
 
                 // Error retry banner
                 val activeError = state.streamError ?: playerError
-                if (activeError != null && p < 0.5f) {
+                if (activeError != null && !isPipPhase) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -1400,7 +1383,7 @@ fun PersistentYouTubePlayerOverlay(
 
                 // 1:1 Interactive Swipe-Up / Swipe-Down Fullscreen Pill Indicator (matches YouTube)
                 AnimatedVisibility(
-                    visible = isDraggingForFullscreen && p < 0.2f,
+                    visible = isDraggingForFullscreen && isExpandedPhase,
                     enter = fadeIn() + scaleIn(initialScale = 0.86f),
                     exit = fadeOut() + scaleOut(targetScale = 0.90f),
                     modifier = Modifier
@@ -1438,7 +1421,7 @@ fun PersistentYouTubePlayerOverlay(
 
                 // Double-tap seek feedback pill
                 AnimatedVisibility(
-                    visible = doubleTapFeedback != null && p < 0.3f,
+                    visible = doubleTapFeedback != null && isExpandedPhase,
                     enter = fadeIn() + scaleIn(initialScale = 0.85f),
                     exit = fadeOut() + scaleOut(targetScale = 0.9f),
                     modifier = Modifier.align(Alignment.Center)
@@ -1458,7 +1441,7 @@ fun PersistentYouTubePlayerOverlay(
 
                 // Hold-for-2x floating speed pill
                 AnimatedVisibility(
-                    visible = isBoost2xActive && !isInSystemPip && p < 0.25f,
+                    visible = isBoost2xActive && !isInSystemPip && isExpandedPhase,
                     enter = fadeIn() + scaleIn(initialScale = 0.88f),
                     exit = fadeOut() + scaleOut(targetScale = 0.92f),
                     modifier = Modifier
@@ -1528,7 +1511,7 @@ fun PersistentYouTubePlayerOverlay(
 
                 // SponsorBlock skipped pill with one-tap Undo
                 AnimatedVisibility(
-                    visible = skippedBannerSegment != null && !isInSystemPip && p < 0.25f,
+                    visible = skippedBannerSegment != null && !isInSystemPip && isExpandedPhase,
                     enter = fadeIn() + scaleIn(initialScale = 0.9f),
                     exit = fadeOut(),
                     modifier = Modifier
@@ -1569,7 +1552,7 @@ fun PersistentYouTubePlayerOverlay(
                 }
 
                 // Stats for nerds HUD (live exoPlayer.videoFormat + dropped frames + disk cache)
-                if (state.statsForNerds && !isInSystemPip && p < 0.3f) {
+                if (state.statsForNerds && !isInSystemPip && isExpandedPhase) {
                     Surface(
                         color = Color.Black.copy(alpha = 0.78f),
                         shape = RoundedCornerShape(12.dp),
@@ -1618,7 +1601,7 @@ fun PersistentYouTubePlayerOverlay(
                 }
 
                 // Lock screen unlock pill
-                if (isScreenLocked && p < 0.3f) {
+                if (isScreenLocked && isExpandedPhase) {
                     AnimatedVisibility(
                         visible = showUnlockHint,
                         enter = fadeIn(),
@@ -1657,7 +1640,7 @@ fun PersistentYouTubePlayerOverlay(
                 }
 
                 // Expanded / Fullscreen YouTube-Aligned In-Player Controls
-                if (p < 0.25f && !isScreenLocked && !isInSystemPip) {
+                if (isExpandedPhase && !isScreenLocked && !isInSystemPip) {
                     AnimatedVisibility(
                         visible = controlsVisible,
                         enter = fadeIn(),
@@ -1988,11 +1971,11 @@ fun PersistentYouTubePlayerOverlay(
                 }
 
                 // Floating 16:9 PiP compact overlay (auto-hides controls so faces are unobstructed)
-                if (p >= 0.6f) {
+                if (isPipPhase) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = ((p - 0.6f) / 0.4f).coerceIn(0f, 1f) }
+                            .graphicsLayer { alpha = ((collapseProgress.value - 0.5f) / 0.5f).coerceIn(0f, 1f) }
                     ) {
                         AnimatedVisibility(
                             visible = pipControlsVisible || !state.isPlaying,
