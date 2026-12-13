@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && VeloTubePlayerHost.isActivelyPlaying()) {
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S && VeloTubePlayerHost.isActivelyPlaying()) {
             runCatching {
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))
