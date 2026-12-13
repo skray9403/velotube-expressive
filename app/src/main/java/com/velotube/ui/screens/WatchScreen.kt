@@ -783,13 +783,14 @@ fun PersistentYouTubePlayerOverlay(
     var isDraggingForFullscreen by remember { mutableStateOf(false) }
     var fullscreenThresholdCrossed by remember { mutableStateOf(false) }
 
-    // 4-corner 2D magnetic PiP docking state (raw float drag avoids per-touch coroutine allocations)
-    var pipCorner by remember { mutableStateOf(PipCorner.BOTTOM_END) }
-    val pipDragX = remember { Animatable(0f) }
-    val pipDragY = remember { Animatable(0f) }
+    // Unified screen-space PiP position (free-Y edge-docked like native Android/YouTube PiP, zero-teleport handoff)
+    val pipPosX = remember { Animatable(Float.NaN) }
+    val pipPosY = remember { Animatable(Float.NaN) }
     var isDraggingPip by remember { mutableStateOf(false) }
-    var livePipDragX by remember { mutableFloatStateOf(0f) }
-    var livePipDragY by remember { mutableFloatStateOf(0f) }
+    var dragPosX by remember { mutableFloatStateOf(0f) }
+    var dragPosY by remember { mutableFloatStateOf(0f) }
+    var isDraggingCollapse by remember { mutableStateOf(false) }
+    var liveCollapseProgress by remember { mutableFloatStateOf(0f) }
     var pipControlsVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(state.isPlayerExpanded, state.isFullscreen) {
@@ -833,9 +834,15 @@ fun PersistentYouTubePlayerOverlay(
         }
     }
 
-    val isCollapsed by remember { derivedStateOf { collapseProgress.value >= 0.99f } }
-    val isPipPhase by remember { derivedStateOf { collapseProgress.value > 0.5f } }
-    val isExpandedPhase by remember { derivedStateOf { collapseProgress.value < 0.25f } }
+    val isCollapsed by remember {
+        derivedStateOf { !isDraggingCollapse && !collapseProgress.isRunning && collapseProgress.value >= 0.99f }
+    }
+    val isPipPhase by remember {
+        derivedStateOf { (if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value) > 0.5f }
+    }
+    val isExpandedPhase by remember {
+        derivedStateOf { (if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value) < 0.25f }
+    }
     val progress = if (liveDurationMs > 0L) {
         (livePositionMs.toFloat() / liveDurationMs.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -890,22 +897,11 @@ fun PersistentYouTubePlayerOverlay(
             val pipStartX = pipMarginH
             val pipEndX = (screenW - pipW - pipMarginH).coerceAtLeast(pipStartX)
 
-            val targetPipX = when (pipCorner) {
-                PipCorner.TOP_START, PipCorner.BOTTOM_START -> pipStartX
-                PipCorner.TOP_END, PipCorner.BOTTOM_END -> pipEndX
-            }
-            val targetPipY = when (pipCorner) {
-                PipCorner.TOP_START, PipCorner.TOP_END -> pipTopY
-                PipCorner.BOTTOM_START, PipCorner.BOTTOM_END -> pipBottomY
-            }
-
             val expandedPlayerWPx = with(density) { expandedPlayerW.toPx().coerceAtLeast(1f) }
             val expandedPlayerHPx = with(density) { expandedPlayerH.toPx().coerceAtLeast(1f) }
             val expandedPlayerYPx = with(density) { expandedPlayerY.toPx() }
             val pipWPx = with(density) { pipW.toPx() }
             val pipHPx = with(density) { pipH.toPx() }
-            val targetPipXPx = with(density) { targetPipX.toPx() }
-            val targetPipYPx = with(density) { targetPipY.toPx() }
             val pipScaleX = (pipWPx / expandedPlayerWPx).coerceIn(0.25f, 1f)
             val pipScaleY = (pipHPx / expandedPlayerHPx).coerceIn(0.25f, 1f)
             val dragRangePx = with(density) { (pipBottomY - expandedPlayerY).toPx().coerceAtLeast(240f) }
@@ -924,7 +920,8 @@ fun PersistentYouTubePlayerOverlay(
                         .fillMaxSize()
                         .graphicsLayer {
                             val e = entryProgress.value.coerceIn(0f, 1f)
-                            alpha = ((1f - collapseProgress.value * 1.15f) * e).coerceIn(0f, 1f)
+                            val prog = if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value
+                            alpha = ((1f - prog * 1.15f) * e).coerceIn(0f, 1f)
                             translationY = (1f - e) * entryRisePx
                         }
                 ) {
@@ -972,7 +969,7 @@ fun PersistentYouTubePlayerOverlay(
                                     .weight(1f)
                                     .fillMaxWidth()
                                     .graphicsLayer {
-                                        translationY = collapseProgress.value * 90f
+                                        translationY = (if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value) * 90f
                                     }
                             )
                         }
@@ -1003,9 +1000,25 @@ fun PersistentYouTubePlayerOverlay(
                     }
                     .graphicsLayer {
                         val e = entryProgress.value.coerceIn(0f, 1f)
-                        val prog = if (effectiveFullscreen) 0f else collapseProgress.value.coerceIn(0f, 1f)
-                        val dragX = if (isDraggingPip) livePipDragX else pipDragX.value
-                        val dragY = if (isDraggingPip) livePipDragY else pipDragY.value
+                        val prog = if (effectiveFullscreen) {
+                            0f
+                        } else {
+                            (if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value).coerceIn(0f, 1f)
+                        }
+                        val curPipX = if (isDraggingPip) {
+                            dragPosX
+                        } else if (pipPosX.value.isNaN()) {
+                            pipEndXPx
+                        } else {
+                            pipPosX.value
+                        }
+                        val curPipY = if (isDraggingPip) {
+                            dragPosY
+                        } else if (pipPosY.value.isNaN()) {
+                            pipBottomYPx
+                        } else {
+                            pipPosY.value
+                        }
                         val fs = fullscreenDragProgress.value.coerceIn(0f, 1f)
                         val fsScale = if (state.isFullscreen) {
                             1f - (0.08f * fs)
@@ -1021,12 +1034,12 @@ fun PersistentYouTubePlayerOverlay(
                         val entryScale = 0.985f + (0.015f * e)
                         scaleX = (1f + (pipScaleX - 1f) * prog) * entryScale * fsScale
                         scaleY = (1f + (pipScaleY - 1f) * prog) * entryScale * fsScale
-                        translationX = if (effectiveFullscreen) 0f else (targetPipXPx * prog) + (dragX * prog)
+                        translationX = if (effectiveFullscreen) 0f else curPipX * prog
                         translationY = if (effectiveFullscreen) {
                             fsTransY
                         } else {
-                            expandedPlayerYPx + (targetPipYPx - expandedPlayerYPx) * prog +
-                                (dragY * prog) + ((1f - e) * entryRisePx) + fsTransY
+                            expandedPlayerYPx + (curPipY - expandedPlayerYPx) * prog +
+                                ((1f - e) * entryRisePx) + fsTransY
                         }
                         alpha = e
                         shadowElevation = if (effectiveFullscreen) 0f else pipShadowMaxPx * prog
@@ -1038,38 +1051,51 @@ fun PersistentYouTubePlayerOverlay(
                         }
                     }
                     .background(Color.Black)
-                    .pointerInput(state.isFullscreen, state.isPlayerExpanded, isScreenLocked, pipCorner) {
+                    .pointerInput(state.isFullscreen, state.isPlayerExpanded, isScreenLocked) {
                         if (!state.isPlayerExpanded && !state.isFullscreen) {
-                            // Free 2D drag with zero per-touch coroutine allocation + velocity-projected corner snap
+                            // True screen-space 2D PiP drag with real flick velocity, free-Y edge-docking & zero-teleport handoff
                             val tracker = VelocityTracker()
                             detectDragGestures(
                                 onDragStart = {
                                     tracker.resetTracking()
+                                    val startX = if (pipPosX.value.isNaN()) pipEndXPx else pipPosX.value
+                                    val startY = if (pipPosY.value.isNaN()) pipBottomYPx else pipPosY.value
+                                    dragPosX = startX
+                                    dragPosY = startY
                                     isDraggingPip = true
-                                    livePipDragX = pipDragX.value
-                                    livePipDragY = pipDragY.value
                                     pipControlsVisible = true
+                                    scope.launch {
+                                        pipPosX.stop()
+                                        pipPosY.stop()
+                                    }
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    tracker.addPosition(
-                                        change.uptimeMillis,
-                                        Offset(change.position.x * pipScaleX, change.position.y * pipScaleY)
-                                    )
-                                    livePipDragX += dragAmount.x * pipScaleX
-                                    livePipDragY += dragAmount.y * pipScaleY
+                                    val dx = dragAmount.x * pipScaleX
+                                    val dy = dragAmount.y * pipScaleY
+                                    // Gentle rubber-band past left/right/top bounds while keeping pull-down-to-dismiss natural
+                                    val nextX = dragPosX + dx
+                                    val nextY = dragPosY + dy
+                                    dragPosX = when {
+                                        nextX < pipStartXPx -> dragPosX + dx * 0.35f
+                                        nextX > pipEndXPx -> dragPosX + dx * 0.35f
+                                        else -> nextX
+                                    }
+                                    dragPosY = when {
+                                        nextY < pipTopYPx -> dragPosY + dy * 0.35f
+                                        else -> nextY
+                                    }
+                                    tracker.addPosition(change.uptimeMillis, Offset(dragPosX, dragPosY))
                                 },
                                 onDragEnd = {
                                     val vel = tracker.calculateVelocity()
-                                    val curX = with(density) { targetPipX.toPx() } + livePipDragX
-                                    val curY = with(density) { targetPipY.toPx() } + livePipDragY
-                                    isDraggingPip = false
-                                    livePipDragX = 0f
-                                    livePipDragY = 0f
+                                    val curX = dragPosX
+                                    val curY = dragPosY
                                     val projX = curX + projectMomentum(vel.x)
                                     val projY = curY + projectMomentum(vel.y)
 
-                                    if (projY > pipBottomYPx + 160f && vel.y > 420f) {
+                                    if (projY > pipBottomYPx + 150f && vel.y > 380f) {
+                                        isDraggingPip = false
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         exoPlayer.pause()
                                         exoPlayer.stop()
@@ -1077,49 +1103,51 @@ fun PersistentYouTubePlayerOverlay(
                                         return@detectDragGestures
                                     }
 
+                                    // Snap horizontally to left/right edge, glide freely to any Y height within safe bounds
                                     val midX = (pipStartXPx + pipEndXPx) / 2f
-                                    val midY = (pipTopYPx + pipBottomYPx) / 2f
-                                    val nextCorner = when {
-                                        projX < midX && projY < midY -> PipCorner.TOP_START
-                                        projX >= midX && projY < midY -> PipCorner.TOP_END
-                                        projX < midX -> PipCorner.BOTTOM_START
-                                        else -> PipCorner.BOTTOM_END
-                                    }
-                                    val nextX = if (nextCorner == PipCorner.TOP_START || nextCorner == PipCorner.BOTTOM_START) pipStartXPx else pipEndXPx
-                                    val nextY = if (nextCorner == PipCorner.TOP_START || nextCorner == PipCorner.TOP_END) pipTopYPx else pipBottomYPx
-                                    val deltaX = curX - nextX
-                                    val deltaY = curY - nextY
-                                    pipCorner = nextCorner
+                                    val targetX = if (projX < midX) pipStartXPx else pipEndXPx
+                                    val targetY = projY.coerceIn(pipTopYPx, pipBottomYPx)
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
-                                        pipDragX.snapTo(deltaX)
-                                        pipDragX.animateTo(0f, initialVelocity = vel.x, animationSpec = flingSpring)
-                                    }
-                                    scope.launch {
-                                        pipDragY.snapTo(deltaY)
-                                        pipDragY.animateTo(0f, initialVelocity = vel.y, animationSpec = flingSpring)
+                                        pipPosX.snapTo(curX)
+                                        pipPosY.snapTo(curY)
+                                        isDraggingPip = false
+                                        launch {
+                                            pipPosX.animateTo(
+                                                targetValue = targetX,
+                                                initialVelocity = vel.x,
+                                                animationSpec = flingSpring
+                                            )
+                                        }
+                                        launch {
+                                            pipPosY.animateTo(
+                                                targetValue = targetY,
+                                                initialVelocity = vel.y,
+                                                animationSpec = flingSpring
+                                            )
+                                        }
                                     }
                                 },
                                 onDragCancel = {
-                                    val startX = livePipDragX
-                                    val startY = livePipDragY
-                                    isDraggingPip = false
-                                    livePipDragX = 0f
-                                    livePipDragY = 0f
+                                    val curX = dragPosX
+                                    val curY = dragPosY
+                                    val midX = (pipStartXPx + pipEndXPx) / 2f
+                                    val targetX = if (curX < midX) pipStartXPx else pipEndXPx
+                                    val targetY = curY.coerceIn(pipTopYPx, pipBottomYPx)
                                     scope.launch {
-                                        pipDragX.snapTo(startX)
-                                        pipDragX.animateTo(0f, animationSpec = snappyUiSpring)
-                                    }
-                                    scope.launch {
-                                        pipDragY.snapTo(startY)
-                                        pipDragY.animateTo(0f, animationSpec = snappyUiSpring)
+                                        pipPosX.snapTo(curX)
+                                        pipPosY.snapTo(curY)
+                                        isDraggingPip = false
+                                        launch { pipPosX.animateTo(targetX, animationSpec = snappyUiSpring) }
+                                        launch { pipPosY.animateTo(targetY, animationSpec = snappyUiSpring) }
                                     }
                                 }
                             )
                         } else {
-                            // Expanded / Fullscreen vertical gesture with real VelocityTracker spring handoff
+                            // Expanded / Fullscreen vertical gesture with true screen-space 1:1 tracking & real VelocityTracker
                             val tracker = VelocityTracker()
-                            var totalDragY = 0f
+                            var screenDragY = 0f
+                            var startCollapse = 0f
                             var edgeZone = 0 // 0 = center, -1 = left (brightness), +1 = right (volume)
                             var startBrightness = 0.5f
                             var startVolume = 0.5f
@@ -1128,7 +1156,9 @@ fun PersistentYouTubePlayerOverlay(
                             detectVerticalDragGestures(
                                 onDragStart = { startOffset ->
                                     tracker.resetTracking()
-                                    totalDragY = 0f
+                                    screenDragY = 0f
+                                    startCollapse = collapseProgress.value
+                                    isDraggingCollapse = false
                                     fullscreenThresholdCrossed = false
                                     isDraggingForFullscreen = false
                                     edgeZone = if (state.isFullscreen && !isScreenLocked && !isInSystemPip) {
@@ -1151,10 +1181,13 @@ fun PersistentYouTubePlayerOverlay(
                                 },
                                 onVerticalDrag = { change, dragAmount ->
                                     if (!isScreenLocked && !isInSystemPip) {
-                                        tracker.addPosition(change.uptimeMillis, change.position)
-                                        totalDragY += dragAmount
+                                        val curProg = if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value
+                                        val curScaleY = if (state.isFullscreen) 1f else 1f + (pipScaleY - 1f) * curProg
+                                        val screenDeltaY = dragAmount * curScaleY
+                                        screenDragY += screenDeltaY
+                                        tracker.addPosition(change.uptimeMillis, Offset(0f, screenDragY))
                                         if (state.isFullscreen && edgeZone == -1) {
-                                            val next = (startBrightness - totalDragY / edgeRangePx).coerceIn(0.02f, 1f)
+                                            val next = (startBrightness - screenDragY / edgeRangePx).coerceIn(0.02f, 1f)
                                             activity?.window?.let { win ->
                                                 val lp = win.attributes
                                                 lp.screenBrightness = next
@@ -1163,7 +1196,7 @@ fun PersistentYouTubePlayerOverlay(
                                             edgeOverlayLabel = "Brightness"
                                             edgeOverlayFraction = next
                                         } else if (state.isFullscreen && edgeZone == 1) {
-                                            val next = (startVolume - totalDragY / edgeRangePx).coerceIn(0f, 1f)
+                                            val next = (startVolume - screenDragY / edgeRangePx).coerceIn(0f, 1f)
                                             val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                                             audioManager.setStreamVolume(
                                                 AudioManager.STREAM_MUSIC,
@@ -1173,7 +1206,7 @@ fun PersistentYouTubePlayerOverlay(
                                             edgeOverlayLabel = "Volume"
                                             edgeOverlayFraction = next
                                         } else if (state.isFullscreen) {
-                                            val pullDown = (totalDragY / fsPullRangePx).coerceIn(0f, 1f)
+                                            val pullDown = (screenDragY / fsPullRangePx).coerceIn(0f, 1f)
                                             isDraggingForFullscreen = pullDown > 0.04f
                                             if (pullDown >= 0.62f && !fullscreenThresholdCrossed) {
                                                 fullscreenThresholdCrossed = true
@@ -1182,8 +1215,8 @@ fun PersistentYouTubePlayerOverlay(
                                                 fullscreenThresholdCrossed = false
                                             }
                                             scope.launch { fullscreenDragProgress.snapTo(pullDown) }
-                                        } else if (totalDragY < 0f && collapseProgress.value <= 0.02f) {
-                                            val pullUp = (-totalDragY / fsPullRangePx).coerceIn(0f, 1f)
+                                        } else if (screenDragY < 0f && !isDraggingCollapse && startCollapse <= 0.02f) {
+                                            val pullUp = (-screenDragY / fsPullRangePx).coerceIn(0f, 1f)
                                             isDraggingForFullscreen = pullUp > 0.04f
                                             if (pullUp >= 0.62f && !fullscreenThresholdCrossed) {
                                                 fullscreenThresholdCrossed = true
@@ -1197,8 +1230,8 @@ fun PersistentYouTubePlayerOverlay(
                                                 isDraggingForFullscreen = false
                                                 scope.launch { fullscreenDragProgress.snapTo(0f) }
                                             }
-                                            val next = (collapseProgress.value + dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                            scope.launch { collapseProgress.snapTo(next) }
+                                            isDraggingCollapse = true
+                                            liveCollapseProgress = (startCollapse + screenDragY / dragRangePx).coerceIn(0f, 1f)
                                         }
                                     }
                                 },
@@ -1211,37 +1244,44 @@ fun PersistentYouTubePlayerOverlay(
                                         }
                                         return@detectVerticalDragGestures
                                     }
+                                    val curProg = if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value
                                     val velY = tracker.calculateVelocity().y
                                     val normVel = (velY / dragRangePx).coerceIn(-8f, 8f)
-                                    val projected = collapseProgress.value + projectMomentum(velY) / dragRangePx
+                                    val projected = curProg + projectMomentum(velY) / dragRangePx
                                     val fsProgress = fullscreenDragProgress.value
                                     isDraggingForFullscreen = false
                                     fullscreenThresholdCrossed = false
                                     scope.launch { fullscreenDragProgress.animateTo(0f, animationSpec = snappyUiSpring) }
 
                                     if (isScreenLocked) {
-                                        // locked
+                                        isDraggingCollapse = false
                                     } else if (state.isFullscreen) {
+                                        isDraggingCollapse = false
                                         if (fsProgress >= 0.62f || velY > 700f) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSetFullscreen(false)
                                         }
                                     } else {
                                         when {
-                                            (fsProgress >= 0.62f || velY < -780f) && collapseProgress.value < 0.08f -> {
+                                            (fsProgress >= 0.62f || velY < -780f) && curProg < 0.08f -> {
+                                                isDraggingCollapse = false
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSetFullscreen(true)
                                             }
-                                            projected > 0.34f || collapseProgress.value > 0.26f || velY > 580f -> {
+                                            projected > 0.34f || curProg > 0.26f || velY > 520f -> {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 gestureTarget = 1f
                                                 scope.launch {
+                                                    collapseProgress.snapTo(curProg)
+                                                    isDraggingCollapse = false
                                                     collapseProgress.animateTo(1f, initialVelocity = normVel, animationSpec = flingSpring)
                                                 }
                                                 onMinimize()
                                             }
                                             else -> {
                                                 scope.launch {
+                                                    collapseProgress.snapTo(curProg)
+                                                    isDraggingCollapse = false
                                                     collapseProgress.animateTo(0f, initialVelocity = normVel, animationSpec = flingSpring)
                                                 }
                                             }
@@ -1249,11 +1289,16 @@ fun PersistentYouTubePlayerOverlay(
                                     }
                                 },
                                 onDragCancel = {
+                                    val curProg = if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value
                                     isDraggingForFullscreen = false
                                     fullscreenThresholdCrossed = false
                                     scope.launch { fullscreenDragProgress.animateTo(0f, animationSpec = snappyUiSpring) }
                                     val target = if (state.isPlayerExpanded || state.isFullscreen) 0f else 1f
-                                    scope.launch { collapseProgress.animateTo(target, animationSpec = snappyUiSpring) }
+                                    scope.launch {
+                                        collapseProgress.snapTo(curProg)
+                                        isDraggingCollapse = false
+                                        collapseProgress.animateTo(target, animationSpec = snappyUiSpring)
+                                    }
                                 }
                             )
                         }
