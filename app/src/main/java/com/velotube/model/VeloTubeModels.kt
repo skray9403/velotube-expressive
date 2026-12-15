@@ -108,6 +108,7 @@ data class VeloTubeSettings(
     val pausableComposition120Hz: Boolean = true,
     val http3CronetPrewarm: Boolean = true,
     val matchDisplayRefreshRate: Boolean = true,
+    val deArrowEnabled: Boolean = false,
     val preferredVideoCodec: VideoCodecPreference = VideoCodecPreference.AUTO
 )
 

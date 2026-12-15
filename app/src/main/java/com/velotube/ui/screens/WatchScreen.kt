@@ -140,6 +140,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaMetadata
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.velotube.data.DeArrowClient
 import com.velotube.data.SponsorBlockClient
 import com.velotube.data.SponsorBlockSegment
 import com.velotube.data.VeloTubeMediaCache
@@ -291,6 +292,7 @@ fun PersistentYouTubePlayerOverlay(
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var lastScrubChapterIdx by remember { mutableIntStateOf(-1) }
     var sponsorSegments by remember { mutableStateOf<List<SponsorBlockSegment>>(emptyList()) }
+    var deArrowTitle by remember { mutableStateOf<String?>(null) }
     var skippedSegmentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var skippedBannerSegment by remember { mutableStateOf<SponsorBlockSegment?>(null) }
 
@@ -316,6 +318,9 @@ fun PersistentYouTubePlayerOverlay(
         skippedSegmentIds = emptySet()
         skippedBannerSegment = null
         sponsorSegments = SponsorBlockClient.fetchSegments(video.id)
+        deArrowTitle = if (state.settings.deArrowEnabled) {
+            DeArrowClient.fetchBranding(video.id)?.title
+        } else null
     }
 
     LaunchedEffect(skippedBannerSegment?.uuid) {
@@ -1000,7 +1005,7 @@ fun PersistentYouTubePlayerOverlay(
 
                             WatchMetadataContent(
                                 state = state,
-                                video = video,
+                                video = if (!deArrowTitle.isNullOrBlank()) video.copy(title = deArrowTitle!!) else video,
                                 channel = channel,
                                 activeQualityLabel = activeQualitySummary,
                                 onOpenChannel = onOpenChannel,
@@ -2038,12 +2043,13 @@ fun PersistentYouTubePlayerOverlay(
                                             .height(28.dp)
                                     )
 
-                                    if (sponsorSegments.isNotEmpty() && totalDurationSec > 0) {
+                                    val chaptersForBar = playback?.chapters.orEmpty()
+                                    if ((sponsorSegments.isNotEmpty() || chaptersForBar.size > 1) && totalDurationSec > 0) {
                                         Canvas(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 10.dp)
-                                                .height(4.dp)
+                                                .height(5.dp)
                                         ) {
                                             val durF = totalDurationSec.toFloat().coerceAtLeast(1f)
                                             sponsorSegments.forEach { seg ->
@@ -2052,9 +2058,17 @@ fun PersistentYouTubePlayerOverlay(
                                                 val segW = (endX - startX).coerceAtLeast(3f)
                                                 drawRoundRect(
                                                     color = seg.barColor,
-                                                    topLeft = Offset(startX, 0f),
-                                                    size = Size(segW, size.height),
+                                                    topLeft = Offset(startX, 0.5f),
+                                                    size = Size(segW, size.height - 1f),
                                                     cornerRadius = CornerRadius(4f, 4f)
+                                                )
+                                            }
+                                            chaptersForBar.drop(1).forEach { chapter ->
+                                                val notchX = (chapter.startSeconds / durF).coerceIn(0.01f, 0.99f) * size.width
+                                                drawRect(
+                                                    color = Color(0xE60B0C0E),
+                                                    topLeft = Offset(notchX - 1.5f, 0f),
+                                                    size = Size(3f, size.height)
                                                 )
                                             }
                                         }

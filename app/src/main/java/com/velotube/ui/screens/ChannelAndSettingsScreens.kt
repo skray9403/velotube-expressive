@@ -268,6 +268,14 @@ fun SettingsScreen(
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(returnYouTubeDislike = checked) }
                     },
+                    position = SegmentPosition.MIDDLE
+                )
+                SegmentedToggleRow(
+                    title = "DeArrow anti-clickbait titles",
+                    checked = settings.deArrowEnabled,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(deArrowEnabled = checked) }
+                    },
                     position = SegmentPosition.BOTTOM
                 )
             }
