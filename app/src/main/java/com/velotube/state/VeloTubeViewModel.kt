@@ -505,7 +505,7 @@ class VeloTubeViewModel : ViewModel() {
                     videos = snapState.videos,
                     channels = snapState.channels,
                     playlists = snapState.playlists,
-                    historyIds = authSync?.historyIds.orEmpty()
+                    historyIds = authSync?.historyVideoIds.orEmpty()
                 )
             }
             if (liveVideos.isNotEmpty() && _uiState.value.settings.http3CronetPrewarm) {
