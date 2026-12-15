@@ -582,7 +582,7 @@ object NewPipeEngine {
                 val poBundle = PoTokenManager.getCachedBundle()
                 val visitorData = poBundle?.visitorData?.takeIf { it.isNotBlank() }
                 val poPart = poBundle?.poToken?.takeIf { it.isNotBlank() }
-                    ?.let { ","serviceIntegrityDimensions":{"poToken":"$it"}" }
+                    ?.let { ",\"serviceIntegrityDimensions\":{\"poToken\":\"$it\"}" }
                     .orEmpty()
                 val payload = """{"videoId":"$videoId","context":{"client":$clientJson}$poPart}"""
                 val reqBuilder = OkRequest.Builder()
