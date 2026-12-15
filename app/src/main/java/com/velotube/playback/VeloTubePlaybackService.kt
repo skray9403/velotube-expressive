@@ -4,19 +4,30 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.velotube.MainActivity
+import com.velotube.data.VeloTubeLocalStore
 
 @OptIn(UnstableApi::class)
 object VeloTubePlayerHost {
     @Volatile
     private var sharedPlayer: ExoPlayer? = null
+
+    @Volatile
+    private var sharedTrackSelector: VeloTubeTrackSelector? = null
+
+    @Volatile
+    var currentVideoId: String? = null
+
+    fun getTrackSelector(): VeloTubeTrackSelector? = sharedTrackSelector
 
     fun getOrCreatePlayer(context: Context): ExoPlayer {
         return sharedPlayer ?: synchronized(this) {
@@ -25,7 +36,9 @@ object VeloTubePlayerHost {
                 val loadControl = DefaultLoadControl.Builder()
                     .setBufferDurationsMs(2_500, 30_000, 350, 900)
                     .build()
+                val selector = VeloTubeTrackSelector(appCtx).also { sharedTrackSelector = it }
                 ExoPlayer.Builder(appCtx)
+                    .setTrackSelector(selector)
                     .setLoadControl(loadControl)
                     .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
                     .setAudioAttributes(
@@ -37,8 +50,30 @@ object VeloTubePlayerHost {
                     )
                     .setHandleAudioBecomingNoisy(true)
                     .build()
-                    .also { sharedPlayer = it }
+                    .also { player ->
+                        player.addListener(object : Player.Listener {
+                            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                                if (!isPlaying) persistCurrentPosition(player)
+                            }
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                                    persistCurrentPosition(player)
+                                }
+                            }
+                        })
+                        sharedPlayer = player
+                    }
             }
+        }
+    }
+
+    fun persistCurrentPosition(player: ExoPlayer? = sharedPlayer) {
+        val p = player ?: return
+        val vid = currentVideoId ?: return
+        val pos = p.currentPosition
+        val dur = p.duration
+        if (pos > 0L) {
+            VeloTubeLocalStore.saveWatchPosition(vid, pos, dur)
         }
     }
 
@@ -50,7 +85,13 @@ object VeloTubePlayerHost {
     fun ensureServiceStarted(context: Context) {
         runCatching {
             val appCtx = context.applicationContext
-            appCtx.startService(Intent(appCtx, VeloTubePlaybackService::class.java))
+            val intent = Intent(appCtx, VeloTubePlaybackService::class.java)
+            ContextCompat.startForegroundService(appCtx, intent)
+        }.onFailure {
+            runCatching {
+                val appCtx = context.applicationContext
+                appCtx.startService(Intent(appCtx, VeloTubePlaybackService::class.java))
+            }
         }
     }
 }
@@ -79,6 +120,7 @@ class VeloTubePlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        VeloTubePlayerHost.persistCurrentPosition()
         val player = mediaSession?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
@@ -86,6 +128,7 @@ class VeloTubePlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        VeloTubePlayerHost.persistCurrentPosition()
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()

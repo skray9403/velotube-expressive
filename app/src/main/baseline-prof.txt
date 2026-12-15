@@ -1,0 +1,30 @@
+# VeloTube Baseline Profile (AOT compilation hints for ART on install)
+HSPLcom/velotube/MainActivity;->**(**)**
+HSPLcom/velotube/ui/VeloTubeAppKt;->**(**)**
+HSPLcom/velotube/ui/screens/HomeScreenKt;->**(**)**
+HSPLcom/velotube/ui/screens/WatchScreenKt;->**(**)**
+HSPLcom/velotube/ui/components/VeloTubeComponentsKt;->**(**)**
+HSPLcom/velotube/ui/theme/ThemeKt;->**(**)**
+HSPLcom/velotube/state/VeloTubeViewModel;->**(**)**
+HSPLcom/velotube/playback/VeloTubePlayerHost;->**(**)**
+HSPLcom/velotube/playback/VeloTubePlaybackService;->**(**)**
+HSPLcom/velotube/playback/DashManifestBuilder;->**(**)**
+HSPLcom/velotube/playback/VeloTubeTrackSelector;->**(**)**
+HSPLcom/velotube/playback/YouTubeRangeDataSource;->**(**)**
+HSPLcom/velotube/data/VeloTubeLocalStore;->**(**)**
+HSPLcom/velotube/data/NewPipeEngine;->**(**)**
+HSPLcom/velotube/data/YouTubeBackend;->**(**)**
+HSPLcom/velotube/data/PoTokenManager;->**(**)**
+# Compose hot runtime, layout, graphics, and LazyList paths
+HSPLandroidx/compose/runtime/ComposerImpl;->**(**)**
+HSPLandroidx/compose/runtime/Recomposer;->**(**)**
+HSPLandroidx/compose/ui/node/LayoutNode;->**(**)**
+HSPLandroidx/compose/ui/graphics/GraphicsLayerModifierKt;->**(**)**
+HSPLandroidx/compose/foundation/lazy/LazyListKt;->**(**)**
+HSPLandroidx/compose/material3/SurfaceKt;->**(**)**
+# Media3 ExoPlayer, DASH, HLS, Session hot paths
+HSPLandroidx/media3/exoplayer/ExoPlayerImpl;->**(**)**
+HSPLandroidx/media3/exoplayer/ExoPlayerImplInternal;->**(**)**
+HSPLandroidx/media3/exoplayer/dash/DashMediaSource;->**(**)**
+HSPLandroidx/media3/exoplayer/trackselection/DefaultTrackSelector;->**(**)**
+HSPLandroidx/media3/session/MediaSessionService;->**(**)**

@@ -15,6 +15,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.velotube.data.NewPipeEngine
+import com.velotube.data.PoTokenManager
+import com.velotube.data.VeloTubeLocalStore
+import com.velotube.playback.PictureInPictureCompat
 import com.velotube.data.VeloTubeMediaCache
 import com.velotube.playback.VeloTubePlayerHost
 import com.velotube.ui.VeloTubeApp
@@ -27,6 +30,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         VeloTubeMediaCache.init(applicationContext)
         NewPipeEngine.initAuthPersistence(applicationContext)
+        VeloTubeLocalStore.init(applicationContext)
+        PoTokenManager.init(applicationContext)
         // Enable 10-bit HDR output on HDR-capable OLED displays (Pixel 8a)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             window.colorMode = ActivityInfo.COLOR_MODE_HDR
@@ -56,7 +61,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     .build()
-                enterPictureInPictureMode(params)
+                PictureInPictureCompat.enterSafe(this, params)
             }
         }
     }

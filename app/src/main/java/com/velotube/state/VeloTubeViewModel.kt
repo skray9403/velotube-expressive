@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.velotube.data.NewPipeEngine
+import com.velotube.data.PoTokenManager
+import com.velotube.data.VeloTubeLocalStore
 import com.velotube.data.YouTubeBackend
 import com.velotube.model.FeedFilter
 import com.velotube.model.SampleData
@@ -43,7 +45,27 @@ class VeloTubeViewModel : ViewModel() {
     private var streamJob: Job? = null
 
     init {
+        hydrateFromLocalCache()
         refreshYouTubeFeed(silent = true)
+        PoTokenManager.warmUpPoTokenAsync()
+    }
+
+    private fun hydrateFromLocalCache() {
+        val savedProgress = VeloTubeLocalStore.getAllWatchProgress()
+        if (savedProgress.isNotEmpty()) {
+            _playbackProgress.update { it + savedProgress }
+        }
+        val snap = VeloTubeLocalStore.loadFeedSnapshot() ?: return
+        if (snap.videos.isEmpty() && snap.playlists.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(
+                videos = if (snap.videos.isNotEmpty()) snap.videos else state.videos,
+                channels = if (snap.channels.isNotEmpty()) snap.channels else state.channels,
+                playlists = if (snap.playlists.isNotEmpty()) snap.playlists else state.playlists,
+                isYouTubePremiumSignedIn = NewPipeEngine.isSignedInWithPremiumCookies,
+                lastSyncedLabel = "Cached"
+            )
+        }
     }
 
     fun selectTopLevelTab(route: VeloTubeRoute) {
@@ -475,6 +497,15 @@ class VeloTubeViewModel : ViewModel() {
                         liveVideos.isNotEmpty() -> "Live"
                         else -> "Synced"
                     }
+                )
+            }
+            val snapState = _uiState.value
+            if (liveVideos.isNotEmpty() || (authSync != null && authSync.playlists.isNotEmpty())) {
+                VeloTubeLocalStore.saveFeedSnapshot(
+                    videos = snapState.videos,
+                    channels = snapState.channels,
+                    playlists = snapState.playlists,
+                    historyIds = authSync?.historyIds.orEmpty()
                 )
             }
             if (liveVideos.isNotEmpty() && _uiState.value.settings.http3CronetPrewarm) {

@@ -143,6 +143,9 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.velotube.data.SponsorBlockClient
 import com.velotube.data.SponsorBlockSegment
 import com.velotube.data.VeloTubeMediaCache
+import com.velotube.data.VeloTubeLocalStore
+import com.velotube.playback.DashManifestBuilder
+import com.velotube.playback.PictureInPictureCompat
 import com.velotube.playback.VeloTubePlayerHost
 import com.velotube.ui.components.StoryboardScrubPreview
 import androidx.media3.common.C
@@ -337,7 +340,7 @@ fun PersistentYouTubePlayerOverlay(
                 videoBoundsInWindow?.takeIf { !it.isEmpty }?.let { rect ->
                     builder.setSourceRectHint(rect)
                 }
-                activity.setPictureInPictureParams(builder.build())
+                PictureInPictureCompat.setParamsSafe(activity, builder.build())
             }
         }
     }
@@ -347,6 +350,7 @@ fun PersistentYouTubePlayerOverlay(
     var activeSheetPage by remember { mutableStateOf(PlayerSheetPage.NONE) }
     var showCommentsSheet by remember { mutableStateOf(false) }
     var lastLoadedVideoId by remember { mutableStateOf<String?>(null) }
+    var isUsingDashMpd by remember { mutableStateOf(false) }
 
     val latestVideoId by rememberUpdatedState(video.id)
     val latestAutoplay by rememberUpdatedState(state.autoplayEnabled)
@@ -468,6 +472,7 @@ fun PersistentYouTubePlayerOverlay(
         exoPlayer.addListener(listener)
         exoPlayer.addAnalyticsListener(analyticsListener)
         onDispose {
+            VeloTubePlayerHost.persistCurrentPosition(exoPlayer)
             exoPlayer.removeListener(listener)
             exoPlayer.removeAnalyticsListener(analyticsListener)
         }
@@ -491,12 +496,28 @@ fun PersistentYouTubePlayerOverlay(
             return@LaunchedEffect
         }
 
-        val resumePosMs = if (lastLoadedVideoId == playback.videoId && exoPlayer.currentPosition > 0L) {
+        val isSameVideo = lastLoadedVideoId == playback.videoId
+        val selectedQualityForFastSwitch = playback.videoQualities.firstOrNull { it.id == state.selectedQualityId }
+        if (isSameVideo && isUsingDashMpd && !forceSafeFallback && state.selectedAudioTrackId == null) {
+            val selector = VeloTubePlayerHost.getTrackSelector()
+            if (selector != null && (selectedQualityForFastSwitch == null || (selectedQualityForFastSwitch.initEnd > 0L && selectedQualityForFastSwitch.indexEnd > 0L))) {
+                selectedQualityFps = selectedQualityForFastSwitch?.fps ?: selectedQualityFps
+                selector.applyDashVideoConstraint(
+                    maxHeight = selectedQualityForFastSwitch?.height,
+                    preferredMimeType = selectedQualityForFastSwitch?.mimeType?.takeIf { it.isNotBlank() }
+                )
+                Log.i(PLAYER_TAG, "Instant DASH track switch -> ${selectedQualityForFastSwitch?.label ?: "Auto ABR"}")
+                return@LaunchedEffect
+            }
+        }
+
+        val resumePosMs = if (isSameVideo && exoPlayer.currentPosition > 0L) {
             exoPlayer.currentPosition
         } else {
-            0L
+            VeloTubeLocalStore.getWatchPositionMs(playback.videoId)
         }
         lastLoadedVideoId = playback.videoId
+        VeloTubePlayerHost.currentVideoId = playback.videoId
 
         playerError = null
         isBuffering = true
@@ -558,19 +579,45 @@ fun PersistentYouTubePlayerOverlay(
                 PLAYER_TAG,
                 "Loading ${selectedQuality.label} (${selectedQuality.codec}, hdr=${selectedQuality.isHdr}, muxed=${selectedQuality.isMuxed}) engine=${playback.engineName}"
             )
-            val videoItem = MediaItem.Builder()
-                .setUri(selectedQuality.url)
-                .setMediaMetadata(mediaMeta)
-                .build()
-            val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(videoItem)
+            val supportsHdrDisplay = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+                (context.display?.isHdr ?: true)
+            val dashSource = if (!forceSafeFallback && state.selectedAudioTrackId == null && !selectedQuality.isMuxed) {
+                DashManifestBuilder.buildDashMediaSourceOrNull(
+                    videoId = playback.videoId,
+                    durationSec = playback.durationSec,
+                    videoQualities = playback.videoQualities,
+                    audioTracks = playback.audioTracks,
+                    dataSourceFactory = dataSourceFactory,
+                    mediaMetadata = mediaMeta,
+                    supportsHdr = supportsHdrDisplay
+                )
+            } else null
 
-            if (selectedQuality.isMuxed || selectedAudio == null) {
-                videoSource
+            if (dashSource != null) {
+                isUsingDashMpd = true
+                VeloTubePlayerHost.getTrackSelector()?.applyDashVideoConstraint(
+                    maxHeight = if (state.selectedQualityId != null) selectedQuality.height else null,
+                    preferredMimeType = if (state.selectedQualityId != null) selectedQuality.mimeType.takeIf { it.isNotBlank() } else null
+                )
+                Log.i(PLAYER_TAG, "Loading client-side DASH MPD (${playback.videoQualities.size} video, ${playback.audioTracks.size} audio) target=${selectedQuality.label}")
+                dashSource
             } else {
-                val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                    .createMediaSource(MediaItem.fromUri(selectedAudio.url))
-                MergingMediaSource(true, videoSource, audioSource)
+                isUsingDashMpd = false
+                VeloTubePlayerHost.getTrackSelector()?.applyDashVideoConstraint(null, null)
+                val videoItem = MediaItem.Builder()
+                    .setUri(selectedQuality.url)
+                    .setMediaMetadata(mediaMeta)
+                    .build()
+                val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .createMediaSource(videoItem)
+
+                if (selectedQuality.isMuxed || selectedAudio == null) {
+                    videoSource
+                } else {
+                    val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                        .createMediaSource(MediaItem.fromUri(selectedAudio.url))
+                    MergingMediaSource(true, videoSource, audioSource)
+                }
             }
         }
 

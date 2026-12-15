@@ -41,7 +41,13 @@ data class VideoQualityOption(
     val url: String,
     val isMuxed: Boolean = false,
     val isPremiumEnhanced: Boolean = false,
-    val isHdr: Boolean = false
+    val isHdr: Boolean = false,
+    val mimeType: String = "",
+    val width: Int = 0,
+    val initStart: Long = -1L,
+    val initEnd: Long = -1L,
+    val indexStart: Long = -1L,
+    val indexEnd: Long = -1L
 ) {
     val codecFamily: String
         get() = when {
@@ -59,7 +65,12 @@ data class AudioTrackOption(
     val bitrate: Int,
     val codec: String,
     val url: String,
-    val isOriginal: Boolean = false
+    val isOriginal: Boolean = false,
+    val mimeType: String = "",
+    val initStart: Long = -1L,
+    val initEnd: Long = -1L,
+    val indexStart: Long = -1L,
+    val indexEnd: Long = -1L
 )
 
 @Immutable
@@ -304,7 +315,13 @@ object NewPipeEngine {
                         url = streamUrl,
                         isMuxed = false,
                         isPremiumEnhanced = isPremium,
-                        isHdr = isHdr
+                        isHdr = isHdr,
+                        mimeType = stream.format?.mimeType.orEmpty(),
+                        width = stream.width.takeIf { it > 0 } ?: 0,
+                        initStart = stream.initStart.toLong(),
+                        initEnd = stream.initEnd.toLong(),
+                        indexStart = stream.indexStart.toLong(),
+                        indexEnd = stream.indexEnd.toLong()
                     )
                 }
 
@@ -365,7 +382,12 @@ object NewPipeEngine {
                         bitrate = br,
                         codec = codecName,
                         url = streamUrl,
-                        isOriginal = isOrig
+                        isOriginal = isOrig,
+                        mimeType = stream.format?.mimeType.orEmpty(),
+                        initStart = stream.initStart.toLong(),
+                        initEnd = stream.initEnd.toLong(),
+                        indexStart = stream.indexStart.toLong(),
+                        indexEnd = stream.indexEnd.toLong()
                     )
                 }
                 .groupBy { it.label.substringBefore(" (") }
@@ -557,11 +579,18 @@ object NewPipeEngine {
         )
         for ((clientJson, ua, tag) in clients) {
             try {
-                val payload = """{"videoId":"$videoId","context":{"client":$clientJson}}"""
-                val req = OkRequest.Builder()
+                val poBundle = PoTokenManager.getCachedBundle()
+                val visitorData = poBundle?.visitorData?.takeIf { it.isNotBlank() }
+                val poPart = poBundle?.poToken?.takeIf { it.isNotBlank() }
+                    ?.let { ","serviceIntegrityDimensions":{"poToken":"$it"}" }
+                    .orEmpty()
+                val payload = """{"videoId":"$videoId","context":{"client":$clientJson}$poPart}"""
+                val reqBuilder = OkRequest.Builder()
                     .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                     .header("Content-Type", "application/json")
                     .header("User-Agent", ua)
+                if (visitorData != null) reqBuilder.header("X-Goog-Visitor-Id", visitorData)
+                val req = reqBuilder
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
                 val hdrClient = sharedOkHttpClient.newBuilder()
@@ -608,7 +637,13 @@ object NewPipeEngine {
                             url = streamUrl,
                             isMuxed = false,
                             isPremiumEnhanced = false,
-                            isHdr = true
+                            isHdr = true,
+                            mimeType = mime.substringBefore(";").trim(),
+                            width = f.optInt("width", 0),
+                            initStart = f.optJSONObject("initRange")?.optString("start")?.toLongOrNull() ?: -1L,
+                            initEnd = f.optJSONObject("initRange")?.optString("end")?.toLongOrNull() ?: -1L,
+                            indexStart = f.optJSONObject("indexRange")?.optString("start")?.toLongOrNull() ?: -1L,
+                            indexEnd = f.optJSONObject("indexRange")?.optString("end")?.toLongOrNull() ?: -1L
                         )
                     }
                     if (results.isNotEmpty()) {
