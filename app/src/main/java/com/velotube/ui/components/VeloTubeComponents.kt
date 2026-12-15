@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -946,13 +947,13 @@ fun LayeredVideoContextMenu(
                             if (showPlaylistsSubmenu) showPlaylistsSubmenu = false else onDismiss()
                         }
                     ),
-                contentAlignment = Alignment.BottomCenter
+                contentAlignment = Alignment.CenterEnd
             ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 24.dp)
+                        .widthIn(min = 248.dp, max = 286.dp)
+                        .padding(end = 14.dp, top = 24.dp, bottom = 24.dp)
                 ) {
                     AnimatedVisibility(
                         visible = showPlaylistsSubmenu,

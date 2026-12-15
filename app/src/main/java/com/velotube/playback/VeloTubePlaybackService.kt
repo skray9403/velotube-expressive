@@ -85,13 +85,7 @@ object VeloTubePlayerHost {
     fun ensureServiceStarted(context: Context) {
         runCatching {
             val appCtx = context.applicationContext
-            val intent = Intent(appCtx, VeloTubePlaybackService::class.java)
-            ContextCompat.startForegroundService(appCtx, intent)
-        }.onFailure {
-            runCatching {
-                val appCtx = context.applicationContext
-                appCtx.startService(Intent(appCtx, VeloTubePlaybackService::class.java))
-            }
+            appCtx.startService(Intent(appCtx, VeloTubePlaybackService::class.java))
         }
     }
 }

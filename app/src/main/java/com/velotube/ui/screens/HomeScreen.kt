@@ -1,7 +1,14 @@
 package com.velotube.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,17 +17,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,29 +38,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.velotube.model.FeedFilter
 import com.velotube.model.VeloTubeUiState
-import com.velotube.ui.components.ExpressiveTogglePill
-import com.velotube.ui.components.ProfileAvatarBadge
 import com.velotube.ui.components.SubscriptionVideoCard
 import com.velotube.ui.components.VeloIcons
 import com.velotube.ui.components.tactilePress
-import com.velotube.ui.theme.LocalVeloTubeColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -69,30 +68,13 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val subscriptions = remember(state.visibleVideos, state.activeFilter) { state.filteredSubscriptions() }
-    val extendedColors = LocalVeloTubeColors.current
-    val density = LocalDensity.current
-
-    // 1:1 finger-tracked YouTube-style scroll-away header (46.dp brand row + 44.dp chip bar = 90.dp)
-    val headerTotalDp = 90.dp
-    val headerHeightPx = remember(density) { with(density) { headerTotalDp.toPx() } }
-    var headerOffsetPx by remember { mutableFloatStateOf(0f) }
-
-    val scrollAwayConnection = remember(headerHeightPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val delta = available.y
-                val next = (headerOffsetPx + delta).coerceIn(-headerHeightPx, 0f)
-                headerOffsetPx = next
-                return Offset.Zero
-            }
-        }
-    }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showFilterSubmenu by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .nestedScroll(scrollAwayConnection)
     ) {
         PullToRefreshBox(
             isRefreshing = state.isSyncing,
@@ -102,7 +84,7 @@ fun HomeScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = headerTotalDp,
+                    top = 8.dp,
                     bottom = bottomPadding.calculateBottomPadding() + 116.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -125,7 +107,7 @@ fun HomeScreen(
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = "Switch filters to see all uploads.",
+                                    text = "Open the 3-dot menu to switch filters.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -153,102 +135,209 @@ fun HomeScreen(
             }
         }
 
-        // Floating 1:1 scroll-away slim header (zero persistent top bar!)
-        Column(
+        // Sleek floating 3-dot menu button (zero top bar, zero status-bar overlap)
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(headerTotalDp)
-                .graphicsLayer {
-                    translationY = headerOffsetPx
-                }
-                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .padding(start = 14.dp, end = 10.dp)
+            Surface(
+                shape = CircleShape,
+                color = Color(0xD916161A),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(extendedColors.brandRed, extendedColors.brandCoral)
-                            )
-                        )
-                        .border(0.5.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(8.dp))
-                ) {
-                    Icon(
-                        imageVector = VeloIcons.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "VeloTube",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1
-                )
-                Spacer(Modifier.weight(1f))
                 IconButton(
-                    onClick = onCastClick,
-                    modifier = Modifier.size(38.dp).tactilePress(0.88f)
+                    onClick = {
+                        showFilterSubmenu = false
+                        menuExpanded = true
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .tactilePress(0.88f)
                 ) {
                     Icon(
-                        imageVector = VeloIcons.Cast,
-                        contentDescription = "Cast",
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        imageVector = VeloIcons.MoreVert,
+                        contentDescription = "Feed menu",
+                        tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(
-                    onClick = onOpenSearch,
-                    modifier = Modifier.size(38.dp).tactilePress(0.88f)
-                ) {
-                    Icon(
-                        imageVector = VeloIcons.Search,
-                        contentDescription = "Search",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                ProfileAvatarBadge(
-                    initials = "SR",
-                    onClick = onOpenSettings
-                )
             }
 
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = {
+                    menuExpanded = false
+                    showFilterSubmenu = false
+                },
+                shape = RoundedCornerShape(20.dp),
+                containerColor = Color(0xFF1B1C20),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f))
             ) {
-                items(FeedFilter.entries, key = { it.name }) { filter ->
-                    val selected = state.activeFilter == filter
-                    ExpressiveTogglePill(
-                        checked = selected,
-                        onCheckedChange = { onSelectFilter(filter) },
-                        containerColor = Color(0xFF222226),
-                        contentColor = Color(0xFFE5E5EC),
-                        checkedContainerColor = Color(0xFFF5F5F7),
-                        checkedContentColor = Color(0xFF09090B)
-                    ) {
-                        Text(
-                            text = filter.label,
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                AnimatedContent(
+                    targetState = showFilterSubmenu,
+                    transitionSpec = {
+                        val anim = if (targetState) {
+                            (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
+                                (slideOutHorizontally { -it / 4 } + fadeOut())
+                        } else {
+                            (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
+                                (slideOutHorizontally { it / 4 } + fadeOut())
+                        }
+                        anim using SizeTransform(clip = false)
+                    },
+                    modifier = Modifier.widthIn(min = 216.dp, max = 260.dp),
+                    label = "homeFloatingMenu"
+                ) { isFilterPage ->
+                    if (!isFilterPage) {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            HomeContextMenuRow(
+                                icon = VeloIcons.Tune,
+                                label = "Filter",
+                                trailingValue = state.activeFilter.label,
+                                showChevron = true,
+                                onClick = { showFilterSubmenu = true }
+                            )
+                            HomeContextMenuRow(
+                                icon = VeloIcons.Search,
+                                label = "Search",
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenSearch()
+                                }
+                            )
+                            HomeContextMenuRow(
+                                icon = VeloIcons.Sync,
+                                label = "Refresh feed",
+                                onClick = {
+                                    menuExpanded = false
+                                    onRefresh()
+                                }
+                            )
+                            HomeContextMenuRow(
+                                icon = VeloIcons.Cast,
+                                label = "Cast",
+                                onClick = {
+                                    menuExpanded = false
+                                    onCastClick()
+                                }
+                            )
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.08f),
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                            HomeContextMenuRow(
+                                icon = VeloIcons.Settings,
+                                label = "Settings",
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenSettings()
+                                }
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showFilterSubmenu = false }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = VeloIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Feed filter",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White
+                                )
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            FeedFilter.entries.forEach { filter ->
+                                val selected = state.activeFilter == filter
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSelectFilter(filter)
+                                            menuExpanded = false
+                                            showFilterSubmenu = false
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 11.dp)
+                                ) {
+                                    Text(
+                                        text = filter.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (selected) Color(0xFFFF3B30) else Color.White,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = VeloIcons.Check,
+                                            contentDescription = "Selected",
+                                            tint = Color(0xFFFF3B30),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeContextMenuRow(
+    icon: ImageVector,
+    label: String,
+    trailingValue: String? = null,
+    showChevron: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(19.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White,
+            modifier = Modifier.weight(1f)
+        )
+        if (!trailingValue.isNullOrBlank()) {
+            Text(
+                text = trailingValue,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.65f)
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = VeloIcons.ChevronRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
