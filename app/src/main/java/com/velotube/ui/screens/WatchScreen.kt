@@ -245,7 +245,6 @@ fun PersistentYouTubePlayerOverlay(
     onToggleWatchLater: (String) -> Unit,
     onOpenPlaylistMenu: (String) -> Unit,
     onShareVideo: (String) -> Unit,
-    onCastClick: () -> Unit,
     onAddComment: (String, String) -> Unit,
     onOpenVideo: (String) -> Unit,
     onPlayNext: () -> Unit,
@@ -2582,6 +2581,7 @@ private fun WatchMetadataContent(
     onToggleWatchLater: (String) -> Unit,
     onOpenPlaylistMenu: (String) -> Unit,
     onShareVideo: (String) -> Unit,
+    onCastClick: () -> Unit,
     onOpenComments: () -> Unit,
     onOpenVideo: (String) -> Unit,
     modifier: Modifier = Modifier
