@@ -11,6 +11,7 @@ import android.util.Log
 import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -150,6 +151,8 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.velotube.data.CaptionCue
 import com.velotube.data.CaptionEngine
 import com.velotube.data.DeArrowClient
+import com.velotube.ui.theme.PlayerDynamicPalette
+import com.velotube.ui.theme.PlayerPaletteEngine
 import com.velotube.data.SponsorBlockClient
 import com.velotube.data.SponsorBlockSegment
 import com.velotube.data.VeloTubeMediaCache
@@ -302,6 +305,29 @@ fun PersistentYouTubePlayerOverlay(
     var lastScrubChapterIdx by remember { mutableIntStateOf(-1) }
     var sponsorSegments by remember { mutableStateOf<List<SponsorBlockSegment>>(emptyList()) }
     var deArrowTitle by remember { mutableStateOf<String?>(null) }
+    var dynamicPalette by remember(video.id) {
+        mutableStateOf(
+            PlayerPaletteEngine.cachedOrNull(video.id)
+                ?: PlayerDynamicPalette.fromFallback(video.ambientGlow)
+        )
+    }
+    LaunchedEffect(video.id, video.thumbnailUrl) {
+        dynamicPalette = PlayerPaletteEngine.extractForVideo(
+            videoId = video.id,
+            thumbnailUrl = video.thumbnailUrl,
+            fallbackColor = video.ambientGlow
+        )
+    }
+    val dynamicAccent by animateColorAsState(
+        targetValue = dynamicPalette.accent,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "playerDynamicAccent"
+    )
+    val dynamicAmbient by animateColorAsState(
+        targetValue = dynamicPalette.ambient,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "playerDynamicAmbient"
+    )
     var captionCues by remember { mutableStateOf<List<CaptionCue>>(emptyList()) }
     var httpRetryAttemptedForId by remember { mutableStateOf<String?>(null) }
     var skippedSegmentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -943,7 +969,7 @@ fun PersistentYouTubePlayerOverlay(
 
     // Active quality display label for Settings sheet
     val activeQualitySummary = remember(playback, state.selectedQualityId, videoHeightPx) {
-        val selected = playback?.videoQualities?.firstOrNull { it.id == state.selectedQualityId }
+        val accentColor = dynamicAccent, selected = playback?.videoQualities?.firstOrNull { it.id == state.selectedQualityId }
         when {
             selected != null -> selected.label
             videoHeightPx > 0 -> "Auto (${videoHeightPx}p)"
@@ -974,22 +1000,20 @@ fun PersistentYouTubePlayerOverlay(
             val expandedPlayerH = if (effectiveFullscreen) screenH else screenW * (9f / 16f)
             val expandedPlayerY = if (effectiveFullscreen) 0.dp else statusBarTop
 
-            // Floating PiP card matched to live video aspect ratio, clearing top header + filter chips and bottom bar
+            // Uniform-scale PiP card (scaleX == scaleY -> zero video stretching)
             val pipW = 196.dp
-            val pipH = (pipW / videoAspectRatio.coerceIn(1.33f, 2.2f)).coerceIn(92.dp, 128.dp)
-            val pipMarginH = 12.dp
-            val pipTopY = statusBarTop + 96.dp
-            val pipBottomY = (screenH - pipH - navBarBottom - 76.dp).coerceAtLeast(pipTopY)
-            val pipStartX = pipMarginH
-            val pipEndX = (screenW - pipW - pipMarginH).coerceAtLeast(pipStartX)
-
             val expandedPlayerWPx = with(density) { expandedPlayerW.toPx().coerceAtLeast(1f) }
             val expandedPlayerHPx = with(density) { expandedPlayerH.toPx().coerceAtLeast(1f) }
             val expandedPlayerYPx = with(density) { expandedPlayerY.toPx() }
             val pipWPx = with(density) { pipW.toPx() }
-            val pipHPx = with(density) { pipH.toPx() }
-            val pipScaleX = (pipWPx / expandedPlayerWPx).coerceIn(0.25f, 1f)
-            val pipScaleY = (pipHPx / expandedPlayerHPx).coerceIn(0.25f, 1f)
+            val pipScale = (pipWPx / expandedPlayerWPx).coerceIn(0.25f, 1f)
+            val pipH = expandedPlayerH * pipScale
+            val pipHPx = expandedPlayerHPx * pipScale
+            val pipMarginH = 12.dp
+            val pipTopY = statusBarTop + 16.dp
+            val pipBottomY = (screenH - pipH - navBarBottom - 76.dp).coerceAtLeast(pipTopY)
+            val pipStartX = pipMarginH
+            val pipEndX = (screenW - pipW - pipMarginH).coerceAtLeast(pipStartX)
             val dragRangePx = with(density) { (pipBottomY - expandedPlayerY).toPx().coerceAtLeast(240f) }
             val pipStartXPx = with(density) { pipStartX.toPx() }
             val pipEndXPx = with(density) { pipEndX.toPx() }
@@ -1012,23 +1036,21 @@ fun PersistentYouTubePlayerOverlay(
                         }
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // Subtle Ambient Mode radial glow behind the top video frame
-                        if (state.ambientMode) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(expandedPlayerH + 140.dp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                video.ambientGlow.copy(alpha = 0.24f),
-                                                video.ambientGlow.copy(alpha = 0.08f),
-                                                Color.Transparent
-                                            )
+                        // Twine-style dynamic ambient backdrop bleeding edge-to-edge under transparent status bar
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(expandedPlayerH + statusBarTop + 180.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            dynamicAmbient.copy(alpha = if (state.ambientMode) 0.44f else 0.22f),
+                                            dynamicAmbient.copy(alpha = if (state.ambientMode) 0.16f else 0.06f),
+                                            Color.Transparent
                                         )
                                     )
-                            )
-                        }
+                                )
+                        )
 
                         Column(
                             modifier = Modifier
@@ -1042,6 +1064,7 @@ fun PersistentYouTubePlayerOverlay(
                                 video = if (!deArrowTitle.isNullOrBlank()) video.copy(title = deArrowTitle!!) else video,
                                 channel = channel,
                                 activeQualityLabel = activeQualitySummary,
+                                dynamicAccent = dynamicAccent,
                                 onOpenChannel = onOpenChannel,
                                 onToggleSubscribe = onToggleSubscribe,
                                 onToggleLike = onToggleLike,
@@ -1119,8 +1142,9 @@ fun PersistentYouTubePlayerOverlay(
                         }
                         transformOrigin = TransformOrigin(0f, 0f)
                         val entryScale = 0.985f + (0.015f * e)
-                        scaleX = (1f + (pipScaleX - 1f) * prog) * entryScale * fsScale
-                        scaleY = (1f + (pipScaleY - 1f) * prog) * entryScale * fsScale
+                        val uniformScale = (1f + (pipScale - 1f) * prog) * entryScale * fsScale
+                        scaleX = uniformScale
+                        scaleY = uniformScale
                         translationX = if (effectiveFullscreen) 0f else curPipX * prog
                         translationY = if (effectiveFullscreen) {
                             fsTransY
@@ -1922,7 +1946,7 @@ fun PersistentYouTubePlayerOverlay(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .width(296.dp)
+                                                    .width(238.dp)
                                                     .padding(end = 4.dp)
                                             ) {
                                                 // Solid opaque parent card (ChatGPT style — never transparent)
@@ -2046,7 +2070,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                             PlayerSheetPage.MAIN
                                                                         }
                                                                     }
-                                                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                                                    .padding(horizontal = 13.dp, vertical = 10.dp)
                                                             ) {
                                                                 Icon(
                                                                     imageVector = subIcon,
@@ -2081,7 +2105,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                     PlayerSheetPage.QUALITY -> {
                                                                         ChatGptSubOptionRow(
                                                                             label = "Auto (Best)",
-                                                                            selected = state.selectedQualityId == null,
+                                                                            accentColor = dynamicAccent, selected = state.selectedQualityId == null,
                                                                             onClick = {
                                                                                 onSelectQuality(null)
                                                                                 activeSheetPage = PlayerSheetPage.NONE
@@ -2090,7 +2114,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                         playback?.videoQualities.orEmpty().forEach { q ->
                                                                             ChatGptSubOptionRow(
                                                                                 label = "${q.label} · ${q.codecFamily}",
-                                                                                selected = state.selectedQualityId == q.id,
+                                                                                accentColor = dynamicAccent, selected = state.selectedQualityId == q.id,
                                                                                 onClick = {
                                                                                     onSelectQuality(q.id)
                                                                                     activeSheetPage = PlayerSheetPage.NONE
@@ -2102,7 +2126,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { sp ->
                                                                             ChatGptSubOptionRow(
                                                                                 label = if (sp == 1.0f) "Normal (1x)" else "${sp}x",
-                                                                                selected = kotlin.math.abs(state.playbackSpeed - sp) < 0.01f,
+                                                                                accentColor = dynamicAccent, selected = kotlin.math.abs(state.playbackSpeed - sp) < 0.01f,
                                                                                 onClick = {
                                                                                     onSetPlaybackSpeed(sp)
                                                                                     activeSheetPage = PlayerSheetPage.NONE
@@ -2113,7 +2137,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                     PlayerSheetPage.CAPTIONS -> {
                                                                         ChatGptSubOptionRow(
                                                                             label = "Off",
-                                                                            selected = !state.captionsEnabled || state.selectedCaptionId == null,
+                                                                            accentColor = dynamicAccent, selected = !state.captionsEnabled || state.selectedCaptionId == null,
                                                                             onClick = {
                                                                                 onSelectCaption(null)
                                                                                 activeSheetPage = PlayerSheetPage.NONE
@@ -2131,7 +2155,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                             tracks.forEach { cc ->
                                                                                 ChatGptSubOptionRow(
                                                                                     label = cc.label,
-                                                                                    selected = state.captionsEnabled && state.selectedCaptionId == cc.id,
+                                                                                    accentColor = dynamicAccent, selected = state.captionsEnabled && state.selectedCaptionId == cc.id,
                                                                                     onClick = {
                                                                                         onSelectCaption(cc.id)
                                                                                         activeSheetPage = PlayerSheetPage.NONE
@@ -2144,7 +2168,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                         playback?.audioTracks.orEmpty().forEach { au ->
                                                                             ChatGptSubOptionRow(
                                                                                 label = au.label,
-                                                                                selected = state.selectedAudioTrackId == au.id,
+                                                                                accentColor = dynamicAccent, selected = state.selectedAudioTrackId == au.id,
                                                                                 onClick = {
                                                                                     onSelectAudioTrack(au.id)
                                                                                     activeSheetPage = PlayerSheetPage.NONE
@@ -2155,27 +2179,27 @@ fun PersistentYouTubePlayerOverlay(
                                                                     PlayerSheetPage.MORE -> {
                                                                         ChatGptSubOptionRow(
                                                                             label = "Loop video",
-                                                                            selected = state.loopVideo,
+                                                                            accentColor = dynamicAccent, selected = state.loopVideo,
                                                                             onClick = onToggleLoopVideo
                                                                         )
                                                                         ChatGptSubOptionRow(
                                                                             label = "Ambient mode",
-                                                                            selected = state.ambientMode,
+                                                                            accentColor = dynamicAccent, selected = state.ambientMode,
                                                                             onClick = onToggleAmbientMode
                                                                         )
                                                                         ChatGptSubOptionRow(
                                                                             label = "Stable volume",
-                                                                            selected = state.stableVolume,
+                                                                            accentColor = dynamicAccent, selected = state.stableVolume,
                                                                             onClick = onToggleStableVolume
                                                                         )
                                                                         ChatGptSubOptionRow(
                                                                             label = "Sleep timer (${state.sleepTimerMinutes?.let { "${it}m" } ?: "Off"})",
-                                                                            selected = state.sleepTimerMinutes != null,
+                                                                            accentColor = dynamicAccent, selected = state.sleepTimerMinutes != null,
                                                                             onClick = { activeSheetPage = PlayerSheetPage.SLEEP_TIMER }
                                                                         )
                                                                         ChatGptSubOptionRow(
                                                                             label = "Stats for nerds",
-                                                                            selected = state.statsForNerds,
+                                                                            accentColor = dynamicAccent, selected = state.statsForNerds,
                                                                             onClick = onToggleStatsForNerds
                                                                         )
                                                                     }
@@ -2183,7 +2207,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                         listOf<Int?>(null, 15, 30, 45, 60).forEach { mins ->
                                                                             ChatGptSubOptionRow(
                                                                                 label = mins?.let { "$it minutes" } ?: "Off",
-                                                                                selected = state.sleepTimerMinutes == mins,
+                                                                                selected = state.sleepTimerMinutes == mins, accentColor = dynamicAccent,
                                                                                 onClick = {
                                                                                     onSetSleepTimer(mins)
                                                                                     activeSheetPage = PlayerSheetPage.NONE
@@ -2195,7 +2219,7 @@ fun PersistentYouTubePlayerOverlay(
                                                                         playback?.chapters.orEmpty().forEach { ch ->
                                                                             ChatGptSubOptionRow(
                                                                                 label = ch.title,
-                                                                                selected = currentChapter?.startSeconds == ch.startSeconds,
+                                                                                accentColor = dynamicAccent, selected = currentChapter?.startSeconds == ch.startSeconds,
                                                                                 onClick = {
                                                                                     exoPlayer.seekTo(ch.startSeconds * 1000L)
                                                                                     activeSheetPage = PlayerSheetPage.NONE
@@ -2411,8 +2435,8 @@ fun PersistentYouTubePlayerOverlay(
                                             lastScrubChapterIdx = -1
                                         },
                                         colors = SliderDefaults.colors(
-                                            thumbColor = Color(0xFFFF3B30),
-                                            activeTrackColor = Color(0xFFFF3B30),
+                                            thumbColor = dynamicAccent,
+                                            activeTrackColor = dynamicAccent,
                                             inactiveTrackColor = Color.White.copy(alpha = 0.34f)
                                         ),
                                         modifier = Modifier
@@ -2456,100 +2480,121 @@ fun PersistentYouTubePlayerOverlay(
                     }
                 }
 
-                // Floating 16:9 PiP compact overlay (auto-hides controls so faces are unobstructed)
-                if (isPipPhase) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = ((collapseProgress.value - 0.5f) / 0.5f).coerceIn(0f, 1f) }
-                    ) {
-                        AnimatedVisibility(
-                            visible = pipControlsVisible || !state.isPlaying,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.24f))
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        exoPlayer.pause()
-                                        exoPlayer.stop()
-                                        onDismiss()
-                                    },
-                                    colors = IconButtonDefaults.iconButtonColors(
-                                        containerColor = Color.Black.copy(alpha = 0.62f),
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(12.dp)
-                                        .size(58.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = VeloIcons.Close,
-                                        contentDescription = "Close mini player",
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                }
+            }
 
-                                IconButton(
-                                    onClick = { onExpand() },
-                                    colors = IconButtonDefaults.iconButtonColors(
-                                        containerColor = Color.Black.copy(alpha = 0.62f),
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(12.dp)
-                                        .size(58.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = VeloIcons.Fullscreen,
-                                        contentDescription = "Expand player",
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = {
-                                        pipControlsVisible = true
-                                        onTogglePlayPause()
-                                    },
-                                    colors = IconButtonDefaults.iconButtonColors(
-                                        containerColor = Color.Black.copy(alpha = 0.66f),
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(76.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
-                                        contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                        modifier = Modifier.size(42.dp)
-                                    )
-                                }
+            // Unscaled 1.0x sibling PiP controls layer (crisp, native-size tap targets, zero 0.5x shrinkage!)
+            if (isPipPhase && !isInSystemPip) {
+                Box(
+                    modifier = Modifier
+                        .size(pipW, pipH)
+                        .graphicsLayer {
+                            val prog = if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value
+                            val activePipX = if (isDraggingPip) {
+                                dragPipX
+                            } else if (pipPosX.value.isNaN()) {
+                                pipEndXPx
+                            } else {
+                                pipPosX.value
                             }
+                            val activePipY = if (isDraggingPip) {
+                                dragPipY
+                            } else if (pipPosY.value.isNaN()) {
+                                pipBottomYPx
+                            } else {
+                                pipPosY.value
+                            }
+                            translationX = activePipX * prog
+                            translationY = expandedPlayerYPx + (activePipY - expandedPlayerYPx) * prog
+                            alpha = ((prog - 0.55f) / 0.45f).coerceIn(0f, 1f)
                         }
-
+                        .clip(RoundedCornerShape(16.dp))
+                ) {
+                    AnimatedVisibility(
+                        visible = pipControlsVisible || !state.isPlaying,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .background(Color.White.copy(alpha = 0.25f))
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.28f))
                         ) {
-                            Box(
+                            IconButton(
+                                onClick = {
+                                    exoPlayer.pause()
+                                    exoPlayer.stop()
+                                    onDismiss()
+                                },
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = Color.Black.copy(alpha = 0.65f),
+                                    contentColor = Color.White
+                                ),
                                 modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                    .background(Color(0xFFFF3B30))
-                            )
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = VeloIcons.Close,
+                                    contentDescription = "Close mini player",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { onExpand() },
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = Color.Black.copy(alpha = 0.65f),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = VeloIcons.Fullscreen,
+                                    contentDescription = "Expand player",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    pipControlsVisible = true
+                                    onTogglePlayPause()
+                                },
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    containerColor = Color.Black.copy(alpha = 0.68f),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(46.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
+                                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                         }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color.White.copy(alpha = 0.25f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                                .background(dynamicAccent)
+                        )
                     }
                 }
             }
@@ -2574,6 +2619,7 @@ private fun WatchMetadataContent(
     video: Video,
     channel: Channel,
     activeQualityLabel: String,
+    dynamicAccent: Color,
     onOpenChannel: (String) -> Unit,
     onToggleSubscribe: (String) -> Unit,
     onToggleLike: (String) -> Unit,
@@ -2678,7 +2724,7 @@ private fun WatchMetadataContent(
 
         // Expressive Action Bar: Joined Like/Dislike pill + Icon-only Watch Later, Save, Share
                 item(key = "actions_row") {
-            val activeRed = Color(0xFFFF3B30)
+            val activeRed = dynamicAccent
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3075,7 +3121,7 @@ private fun QualityPickerSheet(
                 SelectionRow(
                     title = "Auto (Recommended)",
                     subtitle = if (playback?.hlsUrl != null) "Adaptive HLS stream" else "Best available",
-                    selected = selectedQualityId == null,
+                    accentColor = dynamicAccent, selected = selectedQualityId == null,
                     onClick = { onSelect(null) }
                 )
             }
@@ -3098,7 +3144,7 @@ private fun QualityPickerSheet(
                         q.codecFamily == "VP9" -> "VP9"
                         else -> null
                     },
-                    selected = selectedQualityId == q.id,
+                    accentColor = dynamicAccent, selected = selectedQualityId == q.id,
                     onClick = { onSelect(q.id) }
                 )
             }
@@ -3212,7 +3258,7 @@ private fun CaptionsPickerSheet(
             item(key = "cc_off") {
                 SelectionRow(
                     title = "Off",
-                    selected = selectedCaptionId == null,
+                    accentColor = dynamicAccent, selected = selectedCaptionId == null,
                     onClick = { onSelect(null) }
                 )
             }
@@ -3220,7 +3266,7 @@ private fun CaptionsPickerSheet(
                 SelectionRow(
                     title = cap.label,
                     subtitle = if (cap.isAutoGenerated) "Auto-generated" else null,
-                    selected = selectedCaptionId == cap.id,
+                    accentColor = dynamicAccent, selected = selectedCaptionId == cap.id,
                     onClick = { onSelect(cap.id) }
                 )
             }
@@ -3253,7 +3299,7 @@ private fun AudioTrackPickerSheet(
                 SelectionRow(
                     title = track.label,
                     subtitle = "${track.codec} · ${track.bitrate} kbps",
-                    selected = selectedAudioId == track.id,
+                    accentColor = dynamicAccent, selected = selectedAudioId == track.id,
                     onClick = { onSelect(track.id) }
                 )
             }
@@ -3280,7 +3326,7 @@ private fun SleepTimerSheet(
         options.forEach { mins ->
             SelectionRow(
                 title = mins?.let { "$it minutes" } ?: "Off",
-                selected = selectedMinutes == mins,
+                accentColor = dynamicAccent, selected = selectedMinutes == mins,
                 onClick = { onSelect(mins) }
             )
         }
@@ -3316,7 +3362,7 @@ private fun ChaptersSheet(
                 SelectionRow(
                     title = ch.title,
                     subtitle = formatTime(ch.startSeconds),
-                    selected = isCurrent,
+                    accentColor = dynamicAccent, selected = isCurrent,
                     onClick = { onSelectChapter(ch.startSeconds) }
                 )
             }
@@ -3624,7 +3670,7 @@ private fun ChatGptMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 13.dp, vertical = 10.dp)
     ) {
         Icon(
             imageVector = icon,
@@ -3670,6 +3716,7 @@ private fun ChatGptMenuRow(
 private fun ChatGptSubOptionRow(
     label: String,
     selected: Boolean,
+    accentColor: Color = Color(0xFFFF3B30),
     onClick: () -> Unit
 ) {
     Row(
@@ -3682,7 +3729,7 @@ private fun ChatGptSubOptionRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (selected) Color(0xFFFF3B30) else Color.White,
+            color = if (selected) accentColor else Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -3692,7 +3739,7 @@ private fun ChatGptSubOptionRow(
             Icon(
                 imageVector = VeloIcons.Check,
                 contentDescription = "Selected",
-                tint = Color(0xFFFF3B30),
+                tint = accentColor,
                 modifier = Modifier.size(18.dp)
             )
         }

@@ -122,12 +122,16 @@ data class ExtractedPlayback(
             "H264", "H.264" -> videoQualities.filter { it.codecFamily == "H.264" }.ifEmpty { videoQualities }
             else -> videoQualities
         }
-        return pool.firstOrNull { it.isHdr && it.height in 1080..2160 }
-            ?: pool.firstOrNull { it.isPremiumEnhanced }
-            ?: pool.firstOrNull { it.height == 1080 }
-            ?: pool.firstOrNull { it.height == 1440 }
-            ?: pool.firstOrNull { it.height == 2160 }
-            ?: pool.firstOrNull { it.height == 720 }
+        val isAuto = codecPref.equals("AUTO", ignoreCase = true)
+        val autoSafePool = if (isAuto) {
+            pool.filter { it.codecFamily != "AV1" }.ifEmpty { pool }
+        } else pool
+        return autoSafePool.firstOrNull { it.isHdr && it.height in 900..1440 }
+            ?: autoSafePool.firstOrNull { it.isPremiumEnhanced }
+            ?: autoSafePool.firstOrNull { it.height in 900..1080 || it.label.startsWith("1080p") }
+            ?: pool.firstOrNull { it.height in 900..1080 || it.label.startsWith("1080p") }
+            ?: autoSafePool.firstOrNull { it.height in 640..800 || it.label.startsWith("720p") }
+            ?: autoSafePool.firstOrNull { it.height <= 1440 }
             ?: pool.firstOrNull { it.height <= 2160 }
             ?: pool.firstOrNull()
     }

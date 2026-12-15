@@ -947,7 +947,7 @@ fun LayeredVideoContextMenu(
                 // ChatGPT-style stacked card container: solid parent card stays behind; elevated sub-card overlaps lower half
                 Box(
                     modifier = Modifier
-                        .width(284.dp)
+                        .width(238.dp)
                         .padding(end = 14.dp)
                 ) {
                     Surface(
