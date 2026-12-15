@@ -925,21 +925,16 @@ fun LayeredVideoContextMenu(
         exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
     ) {
         if (video != null) {
-            val parentAlpha by animateFloatAsState(
-                targetValue = if (showPlaylistsSubmenu) 0.45f else 1f,
+            val contentDimAlpha by animateFloatAsState(
+                targetValue = if (showPlaylistsSubmenu) 0.34f else 1f,
                 animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                label = "parentMenuDim"
-            )
-            val parentScale by animateFloatAsState(
-                targetValue = if (showPlaylistsSubmenu) 0.96f else 1f,
-                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                label = "parentMenuScale"
+                label = "parentContentDim"
             )
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.56f))
+                    .background(Color.Black.copy(alpha = 0.42f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -949,104 +944,32 @@ fun LayeredVideoContextMenu(
                     ),
                 contentAlignment = Alignment.CenterEnd
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                // ChatGPT-style stacked card container: solid parent card stays behind; elevated sub-card overlaps lower half
+                Box(
                     modifier = Modifier
-                        .widthIn(min = 248.dp, max = 286.dp)
-                        .padding(end = 14.dp, top = 24.dp, bottom = 24.dp)
+                        .width(284.dp)
+                        .padding(end = 14.dp)
                 ) {
-                    AnimatedVisibility(
-                        visible = showPlaylistsSubmenu,
-                        enter = scaleIn(
-                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                            initialScale = 0.92f
-                        ) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                        exit = scaleOut(
-                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                            targetScale = 0.92f
-                        ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
-                    ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            shadowElevation = 12.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        text = "Add to playlist",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = { showPlaylistsSubmenu = false },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = VeloIcons.Close,
-                                            contentDescription = "Close playlists",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                playlists.forEach { playlist ->
-                                    val contains = video.id in playlist.videoIds
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onTogglePlaylist(playlist.id) }
-                                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                                    ) {
-                                        Text(
-                                            text = playlist.name,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (contains) {
-                                            Icon(
-                                                imageVector = VeloIcons.Check,
-                                                contentDescription = "Included",
-                                                tint = MaterialTheme.colorScheme.tertiary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shadowElevation = 10.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                alpha = parentAlpha
-                                scaleX = parentScale
-                                scaleY = parentScale
-                            }
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFF1B1C20),
+                        shadowElevation = 14.dp,
+                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .padding(vertical = 8.dp)
+                                .graphicsLayer { alpha = contentDimAlpha }
+                        ) {
                             Text(
                                 text = video.title,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                color = Color.White.copy(alpha = 0.56f),
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                             )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             ContextMenuRow(
                                 icon = VeloIcons.Schedule,
                                 label = if (isInWatchLater) "Remove from Watch later" else "Save to Watch later",
@@ -1059,7 +982,7 @@ fun LayeredVideoContextMenu(
                                 icon = VeloIcons.PlaylistAdd,
                                 label = "Add to playlist",
                                 trailingIcon = VeloIcons.ChevronRight,
-                                onClick = { showPlaylistsSubmenu = !showPlaylistsSubmenu }
+                                onClick = { showPlaylistsSubmenu = true }
                             )
                             if (showGoToChannel) {
                                 ContextMenuRow(
@@ -1079,13 +1002,106 @@ fun LayeredVideoContextMenu(
                                     onDismiss()
                                 }
                             )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.08f),
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
                             ContextMenuRow(
                                 icon = VeloIcons.NotInterested,
                                 label = "Not interested",
-                                contentColor = MaterialTheme.colorScheme.error,
+                                contentColor = Color(0xFFFF3B30),
                                 onClick = onNotInterested
                             )
+                        }
+                    }
+
+                    // Elevated sub-menu card overlapping lower section of parent card (ChatGPT style)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showPlaylistsSubmenu,
+                        enter = scaleIn(
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                            initialScale = 0.94f
+                        ) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = scaleOut(
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                            targetScale = 0.94f
+                        ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(top = 86.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color(0xFF25262B),
+                            shadowElevation = 22.dp,
+                            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showPlaylistsSubmenu = false }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = VeloIcons.PlaylistAdd,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Add to playlist",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = VeloIcons.KeyboardArrowDown,
+                                        contentDescription = "Collapse",
+                                        tint = Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                                playlists.forEach { playlist ->
+                                    val saved = video.id in playlist.videoIds
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                onTogglePlaylist(playlist.id)
+                                                showPlaylistsSubmenu = false
+                                                onDismiss()
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = playlist.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (saved) Color(0xFFFF3B30) else Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (saved) {
+                                            Icon(
+                                                imageVector = VeloIcons.Check,
+                                                contentDescription = "Saved",
+                                                tint = Color(0xFFFF3B30),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

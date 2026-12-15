@@ -127,6 +127,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -243,6 +245,7 @@ fun PersistentYouTubePlayerOverlay(
     onToggleWatchLater: (String) -> Unit,
     onOpenPlaylistMenu: (String) -> Unit,
     onShareVideo: (String) -> Unit,
+    onCastClick: () -> Unit,
     onAddComment: (String, String) -> Unit,
     onOpenVideo: (String) -> Unit,
     onPlayNext: () -> Unit,
@@ -686,6 +689,7 @@ fun PersistentYouTubePlayerOverlay(
     val latestControlsVisible by rememberUpdatedState(controlsVisible)
     val latestStatsVisible by rememberUpdatedState(state.statsForNerds)
     val latestIsScrubbing by rememberUpdatedState(isScrubbing)
+    val latestCaptionsEnabled by rememberUpdatedState(state.captionsEnabled)
 
     // Immediately sync UI timestamp when controls or Stats for nerds become visible
     LaunchedEffect(controlsVisible, state.statsForNerds) {
@@ -704,7 +708,7 @@ fun PersistentYouTubePlayerOverlay(
             if (playback != null) {
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.takeIf { it > 0L } ?: (video.durationSec * 1000L)
-                if (latestControlsVisible || latestStatsVisible || latestIsScrubbing) {
+                if (latestControlsVisible || latestStatsVisible || latestIsScrubbing || latestCaptionsEnabled) {
                     livePositionMs = pos
                     liveDurationMs = dur
                 }
@@ -1046,6 +1050,7 @@ fun PersistentYouTubePlayerOverlay(
                                 onToggleWatchLater = onToggleWatchLater,
                                 onOpenPlaylistMenu = onOpenPlaylistMenu,
                                 onShareVideo = onShareVideo,
+                                onCastClick = onCastClick,
                                 onOpenComments = { showCommentsSheet = true },
                                 onOpenVideo = onOpenVideo,
                                 modifier = Modifier
@@ -1903,139 +1908,307 @@ fun PersistentYouTubePlayerOverlay(
                                         )
                                     }
 
-                                    DropdownMenu(
-                                        expanded = activeSheetPage != PlayerSheetPage.NONE,
-                                        onDismissRequest = { activeSheetPage = PlayerSheetPage.NONE },
-                                        shape = RoundedCornerShape(20.dp),
-                                        containerColor = Color(0xFF1B1C20),
-                                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f))
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .widthIn(min = 256.dp, max = 304.dp)
-                                                .heightIn(max = 360.dp)
-                                                .verticalScroll(rememberScrollState())
+                                    if (activeSheetPage != PlayerSheetPage.NONE) {
+                                        val isSubPage = activeSheetPage != PlayerSheetPage.MAIN
+                                        val parentDim by animateFloatAsState(
+                                            targetValue = if (isSubPage) 0.34f else 1f,
+                                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                            label = "playerMenuDim"
+                                        )
+                                        Popup(
+                                            alignment = Alignment.TopEnd,
+                                            offset = IntOffset(0, with(density) { 44.dp.roundToPx() }),
+                                            onDismissRequest = { activeSheetPage = PlayerSheetPage.NONE },
+                                            properties = PopupProperties(focusable = true)
                                         ) {
-                                            AnimatedContent(
-                                                targetState = activeSheetPage,
-                                                transitionSpec = {
-                                                    val slide = if (targetState == PlayerSheetPage.MAIN) {
-                                                        (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
-                                                            (slideOutHorizontally { it / 4 } + fadeOut())
-                                                    } else {
-                                                        (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
-                                                            (slideOutHorizontally { -it / 4 } + fadeOut())
-                                                    }
-                                                    slide using SizeTransform(clip = false)
-                                                },
-                                                modifier = Modifier.animateContentSize(),
-                                                label = "playerSettingsAnchoredMenu"
-                                            ) { page ->
-                                                when (page) {
-                                                    PlayerSheetPage.MAIN -> {
-                                                        PlayerSettingsMainSheet(
-                                                            qualityValue = activeQualitySummary,
-                                                            speedValue = if (state.playbackSpeed == 1.0f) "1x" else "${state.playbackSpeed}x",
-                                                            captionsValue = if (state.captionsEnabled) {
-                                                                playback?.captions?.firstOrNull { it.id == state.selectedCaptionId }?.label ?: "On"
-                                                            } else "Off",
-                                                            audioValue = activeAudioSummary,
-                                                            hasPremiumStream = playback?.videoQualities?.any { it.isPremiumEnhanced } == true,
-                                                            onQuality = { activeSheetPage = PlayerSheetPage.QUALITY },
-                                                            onSpeed = { activeSheetPage = PlayerSheetPage.SPEED },
-                                                            onCaptions = { activeSheetPage = PlayerSheetPage.CAPTIONS },
-                                                            onAudio = { activeSheetPage = PlayerSheetPage.AUDIO },
-                                                            onLockScreen = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(296.dp)
+                                                    .padding(end = 4.dp)
+                                            ) {
+                                                // Solid opaque parent card (ChatGPT style — never transparent)
+                                                Surface(
+                                                    shape = RoundedCornerShape(24.dp),
+                                                    color = Color(0xFF1B1C20),
+                                                    shadowElevation = 14.dp,
+                                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .padding(vertical = 8.dp)
+                                                            .graphicsLayer { alpha = parentDim }
+                                                    ) {
+                                                        val ccLabel = if (state.captionsEnabled) {
+                                                            playback?.captions?.firstOrNull { it.id == state.selectedCaptionId }?.label ?: "On"
+                                                        } else "Off"
+                                                        ChatGptMenuRow(
+                                                            icon = VeloIcons.Tune,
+                                                            label = "Quality",
+                                                            value = activeQualitySummary,
+                                                            showChevron = true,
+                                                            onClick = { activeSheetPage = PlayerSheetPage.QUALITY }
+                                                        )
+                                                        ChatGptMenuRow(
+                                                            icon = VeloIcons.Speed,
+                                                            label = "Playback speed",
+                                                            value = if (state.playbackSpeed == 1.0f) "1x" else "${state.playbackSpeed}x",
+                                                            showChevron = true,
+                                                            onClick = { activeSheetPage = PlayerSheetPage.SPEED }
+                                                        )
+                                                        ChatGptMenuRow(
+                                                            icon = VeloIcons.ClosedCaption,
+                                                            label = "Captions",
+                                                            value = ccLabel,
+                                                            showChevron = true,
+                                                            onClick = { activeSheetPage = PlayerSheetPage.CAPTIONS }
+                                                        )
+                                                        ChatGptMenuRow(
+                                                            icon = VeloIcons.AudioTrack,
+                                                            label = "Audio track",
+                                                            value = activeAudioSummary,
+                                                            showChevron = true,
+                                                            onClick = { activeSheetPage = PlayerSheetPage.AUDIO }
+                                                        )
+                                                        ChatGptMenuRow(
+                                                            icon = VeloIcons.Lock,
+                                                            label = "Lock screen",
+                                                            onClick = {
                                                                 isScreenLocked = true
                                                                 controlsVisible = false
                                                                 showUnlockHint = true
                                                                 activeSheetPage = PlayerSheetPage.NONE
-                                                            },
-                                                            onMore = { activeSheetPage = PlayerSheetPage.MORE }
-                                                        )
-                                                    }
-                                                    PlayerSheetPage.MORE -> {
-                                                        PlayerSettingsMoreSheet(
-                                                            loopVideo = state.loopVideo,
-                                                            ambientMode = state.ambientMode,
-                                                            stableVolume = state.stableVolume,
-                                                            sleepTimerMinutes = state.sleepTimerMinutes,
-                                                            statsForNerds = state.statsForNerds,
-                                                            onBack = { activeSheetPage = PlayerSheetPage.MAIN },
-                                                            onToggleLoop = onToggleLoopVideo,
-                                                            onToggleAmbient = onToggleAmbientMode,
-                                                            onToggleStableVolume = onToggleStableVolume,
-                                                            onOpenSleepTimer = { activeSheetPage = PlayerSheetPage.SLEEP_TIMER },
-                                                            onToggleStats = onToggleStatsForNerds
-                                                        )
-                                                    }
-                                                    PlayerSheetPage.QUALITY -> {
-                                                        QualityPickerSheet(
-                                                            playback = playback,
-                                                            selectedQualityId = state.selectedQualityId,
-                                                            isPremiumSignedIn = state.isYouTubePremiumSignedIn,
-                                                            onBack = { activeSheetPage = PlayerSheetPage.MAIN },
-                                                            onSelect = { id ->
-                                                                onSelectQuality(id)
-                                                                activeSheetPage = PlayerSheetPage.NONE
-                                                            },
-                                                            onOpenPremiumSignIn = {
-                                                                activeSheetPage = PlayerSheetPage.NONE
-                                                                onMinimize()
-                                                                onOpenAppSettings()
                                                             }
                                                         )
-                                                    }
-                                                    PlayerSheetPage.SPEED -> {
-                                                        PlaybackSpeedSheet(
-                                                            currentSpeed = state.playbackSpeed,
-                                                            onBack = { activeSheetPage = PlayerSheetPage.MAIN },
-                                                            onSelect = { speed -> onSetPlaybackSpeed(speed) }
+                                                        HorizontalDivider(
+                                                            color = Color.White.copy(alpha = 0.08f),
+                                                            modifier = Modifier.padding(vertical = 4.dp)
+                                                        )
+                                                        ChatGptMenuRow(
+                                                            icon = VeloIcons.Settings,
+                                                            label = "More",
+                                                            showChevron = true,
+                                                            onClick = { activeSheetPage = PlayerSheetPage.MORE }
                                                         )
                                                     }
-                                                    PlayerSheetPage.CAPTIONS -> {
-                                                        CaptionsPickerSheet(
-                                                            playback = playback,
-                                                            selectedCaptionId = state.selectedCaptionId,
-                                                            onBack = { activeSheetPage = PlayerSheetPage.MAIN },
-                                                            onSelect = { id ->
-                                                                onSelectCaption(id)
-                                                                activeSheetPage = PlayerSheetPage.NONE
+                                                }
+
+                                                // Elevated ChatGPT-style sub-menu card overlapping lower half (zero LazyColumn!)
+                                                androidx.compose.animation.AnimatedVisibility(
+                                                    visible = isSubPage,
+                                                    enter = scaleIn(
+                                                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                                        initialScale = 0.94f
+                                                    ) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                                                    exit = scaleOut(
+                                                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                                        targetScale = 0.94f
+                                                    ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .fillMaxWidth()
+                                                        .padding(top = 64.dp)
+                                                ) {
+                                                    val subTitle = when (activeSheetPage) {
+                                                        PlayerSheetPage.QUALITY -> "Quality"
+                                                        PlayerSheetPage.SPEED -> "Playback speed"
+                                                        PlayerSheetPage.CAPTIONS -> "Captions"
+                                                        PlayerSheetPage.AUDIO -> "Audio track"
+                                                        PlayerSheetPage.MORE -> "More"
+                                                        PlayerSheetPage.SLEEP_TIMER -> "Sleep timer"
+                                                        PlayerSheetPage.CHAPTERS -> "Chapters"
+                                                        PlayerSheetPage.MAIN, PlayerSheetPage.NONE -> ""
+                                                    }
+                                                    val subIcon = when (activeSheetPage) {
+                                                        PlayerSheetPage.QUALITY -> VeloIcons.Tune
+                                                        PlayerSheetPage.SPEED -> VeloIcons.Speed
+                                                        PlayerSheetPage.CAPTIONS -> VeloIcons.ClosedCaption
+                                                        PlayerSheetPage.AUDIO -> VeloIcons.AudioTrack
+                                                        PlayerSheetPage.SLEEP_TIMER -> VeloIcons.Timer
+                                                        else -> VeloIcons.Settings
+                                                    }
+                                                    Surface(
+                                                        shape = RoundedCornerShape(24.dp),
+                                                        color = Color(0xFF25262B),
+                                                        shadowElevation = 22.dp,
+                                                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f)),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .clickable {
+                                                                        activeSheetPage = if (activeSheetPage == PlayerSheetPage.SLEEP_TIMER) {
+                                                                            PlayerSheetPage.MORE
+                                                                        } else {
+                                                                            PlayerSheetPage.MAIN
+                                                                        }
+                                                                    }
+                                                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = subIcon,
+                                                                    contentDescription = null,
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(19.dp)
+                                                                )
+                                                                Text(
+                                                                    text = subTitle,
+                                                                    style = MaterialTheme.typography.titleSmall,
+                                                                    color = Color.White,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
+                                                                    modifier = Modifier.weight(1f)
+                                                                )
+                                                                Icon(
+                                                                    imageVector = VeloIcons.KeyboardArrowDown,
+                                                                    contentDescription = "Collapse",
+                                                                    tint = Color.White.copy(alpha = 0.72f),
+                                                                    modifier = Modifier.size(20.dp)
+                                                                )
                                                             }
-                                                        )
-                                                    }
-                                                    PlayerSheetPage.AUDIO -> {
-                                                        AudioTrackPickerSheet(
-                                                            playback = playback,
-                                                            selectedAudioId = state.selectedAudioTrackId,
-                                                            onBack = { activeSheetPage = PlayerSheetPage.MAIN },
-                                                            onSelect = { id ->
-                                                                onSelectAudioTrack(id)
-                                                                activeSheetPage = PlayerSheetPage.NONE
+                                                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                                                            Column(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .heightIn(max = 270.dp)
+                                                                    .verticalScroll(rememberScrollState())
+                                                                    .padding(vertical = 4.dp)
+                                                            ) {
+                                                                when (activeSheetPage) {
+                                                                    PlayerSheetPage.QUALITY -> {
+                                                                        ChatGptSubOptionRow(
+                                                                            label = "Auto (Best)",
+                                                                            selected = state.selectedQualityId == null,
+                                                                            onClick = {
+                                                                                onSelectQuality(null)
+                                                                                activeSheetPage = PlayerSheetPage.NONE
+                                                                            }
+                                                                        )
+                                                                        playback?.videoQualities.orEmpty().forEach { q ->
+                                                                            ChatGptSubOptionRow(
+                                                                                label = "${q.label} · ${q.codecFamily}",
+                                                                                selected = state.selectedQualityId == q.id,
+                                                                                onClick = {
+                                                                                    onSelectQuality(q.id)
+                                                                                    activeSheetPage = PlayerSheetPage.NONE
+                                                                                }
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    PlayerSheetPage.SPEED -> {
+                                                                        listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { sp ->
+                                                                            ChatGptSubOptionRow(
+                                                                                label = if (sp == 1.0f) "Normal (1x)" else "${sp}x",
+                                                                                selected = kotlin.math.abs(state.playbackSpeed - sp) < 0.01f,
+                                                                                onClick = {
+                                                                                    onSetPlaybackSpeed(sp)
+                                                                                    activeSheetPage = PlayerSheetPage.NONE
+                                                                                }
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    PlayerSheetPage.CAPTIONS -> {
+                                                                        ChatGptSubOptionRow(
+                                                                            label = "Off",
+                                                                            selected = !state.captionsEnabled || state.selectedCaptionId == null,
+                                                                            onClick = {
+                                                                                onSelectCaption(null)
+                                                                                activeSheetPage = PlayerSheetPage.NONE
+                                                                            }
+                                                                        )
+                                                                        val tracks = playback?.captions.orEmpty()
+                                                                        if (tracks.isEmpty()) {
+                                                                            Text(
+                                                                                text = "No captions available for this video",
+                                                                                style = MaterialTheme.typography.bodySmall,
+                                                                                color = Color.White.copy(alpha = 0.6f),
+                                                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                                                            )
+                                                                        } else {
+                                                                            tracks.forEach { cc ->
+                                                                                ChatGptSubOptionRow(
+                                                                                    label = cc.label,
+                                                                                    selected = state.captionsEnabled && state.selectedCaptionId == cc.id,
+                                                                                    onClick = {
+                                                                                        onSelectCaption(cc.id)
+                                                                                        activeSheetPage = PlayerSheetPage.NONE
+                                                                                    }
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    PlayerSheetPage.AUDIO -> {
+                                                                        playback?.audioTracks.orEmpty().forEach { au ->
+                                                                            ChatGptSubOptionRow(
+                                                                                label = au.label,
+                                                                                selected = state.selectedAudioTrackId == au.id,
+                                                                                onClick = {
+                                                                                    onSelectAudioTrack(au.id)
+                                                                                    activeSheetPage = PlayerSheetPage.NONE
+                                                                                }
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    PlayerSheetPage.MORE -> {
+                                                                        ChatGptSubOptionRow(
+                                                                            label = "Loop video",
+                                                                            selected = state.loopVideo,
+                                                                            onClick = onToggleLoopVideo
+                                                                        )
+                                                                        ChatGptSubOptionRow(
+                                                                            label = "Ambient mode",
+                                                                            selected = state.ambientMode,
+                                                                            onClick = onToggleAmbientMode
+                                                                        )
+                                                                        ChatGptSubOptionRow(
+                                                                            label = "Stable volume",
+                                                                            selected = state.stableVolume,
+                                                                            onClick = onToggleStableVolume
+                                                                        )
+                                                                        ChatGptSubOptionRow(
+                                                                            label = "Sleep timer (${state.sleepTimerMinutes?.let { "${it}m" } ?: "Off"})",
+                                                                            selected = state.sleepTimerMinutes != null,
+                                                                            onClick = { activeSheetPage = PlayerSheetPage.SLEEP_TIMER }
+                                                                        )
+                                                                        ChatGptSubOptionRow(
+                                                                            label = "Stats for nerds",
+                                                                            selected = state.statsForNerds,
+                                                                            onClick = onToggleStatsForNerds
+                                                                        )
+                                                                    }
+                                                                    PlayerSheetPage.SLEEP_TIMER -> {
+                                                                        listOf<Int?>(null, 15, 30, 45, 60).forEach { mins ->
+                                                                            ChatGptSubOptionRow(
+                                                                                label = mins?.let { "$it minutes" } ?: "Off",
+                                                                                selected = state.sleepTimerMinutes == mins,
+                                                                                onClick = {
+                                                                                    onSetSleepTimer(mins)
+                                                                                    activeSheetPage = PlayerSheetPage.NONE
+                                                                                }
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    PlayerSheetPage.CHAPTERS -> {
+                                                                        playback?.chapters.orEmpty().forEach { ch ->
+                                                                            ChatGptSubOptionRow(
+                                                                                label = ch.title,
+                                                                                selected = currentChapter?.startSeconds == ch.startSeconds,
+                                                                                onClick = {
+                                                                                    exoPlayer.seekTo(ch.startSeconds * 1000L)
+                                                                                    activeSheetPage = PlayerSheetPage.NONE
+                                                                                }
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    else -> Unit
+                                                                }
                                                             }
-                                                        )
+                                                        }
                                                     }
-                                                    PlayerSheetPage.SLEEP_TIMER -> {
-                                                        SleepTimerSheet(
-                                                            selectedMinutes = state.sleepTimerMinutes,
-                                                            onBack = { activeSheetPage = PlayerSheetPage.MORE },
-                                                            onSelect = { mins ->
-                                                                onSetSleepTimer(mins)
-                                                                activeSheetPage = PlayerSheetPage.NONE
-                                                            }
-                                                        )
-                                                    }
-                                                    PlayerSheetPage.CHAPTERS -> {
-                                                        ChaptersSheet(
-                                                            playback = playback,
-                                                            currentTimeSec = currentTimeSec,
-                                                            onSelectChapter = { startSec ->
-                                                                exoPlayer.seekTo(startSec * 1000L)
-                                                                activeSheetPage = PlayerSheetPage.NONE
-                                                            }
-                                                        )
-                                                    }
-                                                    PlayerSheetPage.NONE -> Unit
                                                 }
                                             }
                                         }
@@ -2504,94 +2677,106 @@ private fun WatchMetadataContent(
         }
 
         // Expressive Action Bar: Joined Like/Dislike pill + Icon-only Watch Later, Save, Share
-        item(key = "actions") {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                item(key = "actions_row") {
+            val activeRed = Color(0xFFFF3B30)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp)
             ) {
-                item(key = "like_dislike") {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(999.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.height(40.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val activeRed = Color(0xFFFF3B30)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .tactilePress(0.92f)
-                                    .clip(RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp))
-                                    .background(if (isLiked) activeRed.copy(alpha = 0.16f) else Color.Transparent)
-                                    .clickable { onToggleLike(video.id) }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = VeloIcons.ThumbUp,
-                                    contentDescription = "Like",
-                                    tint = if (isLiked) activeRed else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = formatCount(video.likesCount + if (isLiked) 1 else 0),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (isLiked) activeRed else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(20.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .tactilePress(0.92f)
+                                .clip(RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp))
+                                .background(if (isLiked) activeRed.copy(alpha = 0.18f) else Color.Transparent)
+                                .clickable { onToggleLike(video.id) }
+                                .padding(horizontal = 13.dp)
+                        ) {
+                            Icon(
+                                imageVector = VeloIcons.ThumbUp,
+                                contentDescription = "Like",
+                                tint = if (isLiked) activeRed else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .tactilePress(0.92f)
-                                    .clip(RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp))
-                                    .background(if (isDisliked) activeRed.copy(alpha = 0.16f) else Color.Transparent)
-                                    .clickable { onToggleDislike(video.id) }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = VeloIcons.ThumbDown,
-                                    contentDescription = "Dislike",
-                                    tint = if (isDisliked) activeRed else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
+                            Text(
+                                text = formatCount(video.likesCount + if (isLiked) 1 else 0),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isLiked) activeRed else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(18.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .tactilePress(0.92f)
+                                .clip(RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp))
+                                .background(if (isDisliked) activeRed.copy(alpha = 0.18f) else Color.Transparent)
+                                .clickable { onToggleDislike(video.id) }
+                                .padding(horizontal = 13.dp)
+                        ) {
+                            Icon(
+                                imageVector = VeloIcons.ThumbDown,
+                                contentDescription = "Dislike",
+                                tint = if (isDisliked) activeRed else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (state.settings.returnYouTubeDislike) {
+                                Text(
+                                    text = formatCount(video.dislikesCount + if (isDisliked) 1 else 0),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isDisliked) activeRed else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
-                                if (state.settings.returnYouTubeDislike) {
-                                    Text(
-                                        text = formatCount(video.dislikesCount + if (isDisliked) 1 else 0),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (isDisliked) activeRed else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
                             }
                         }
                     }
                 }
 
-                item(key = "watch_later") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilledTonalIconButton(
                         onClick = { onToggleWatchLater(video.id) },
-                        modifier = Modifier.tactilePress(0.90f),
+                        modifier = Modifier.size(40.dp).tactilePress(0.90f),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = if (isWatchLater) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = if (isWatchLater) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            containerColor = if (isWatchLater) activeRed.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (isWatchLater) activeRed else MaterialTheme.colorScheme.onSurface
                         )
                     ) {
                         Icon(
                             imageVector = if (isWatchLater) VeloIcons.Bookmark else VeloIcons.BookmarkBorder,
-                            contentDescription = "Watch later"
+                            contentDescription = "Watch later",
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                }
-
-                item(key = "save") {
                     FilledTonalIconButton(
                         onClick = { onOpenPlaylistMenu(video.id) },
-                        modifier = Modifier.tactilePress(0.90f),
+                        modifier = Modifier.size(40.dp).tactilePress(0.90f),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface
@@ -2599,15 +2784,27 @@ private fun WatchMetadataContent(
                     ) {
                         Icon(
                             imageVector = VeloIcons.PlaylistAdd,
-                            contentDescription = "Save to playlist"
+                            contentDescription = "Save to playlist",
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                }
-
-                item(key = "share") {
+                    FilledTonalIconButton(
+                        onClick = onCastClick,
+                        modifier = Modifier.size(40.dp).tactilePress(0.90f),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(
+                            imageVector = VeloIcons.Cast,
+                            contentDescription = "Cast",
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                     FilledTonalIconButton(
                         onClick = { onShareVideo(video.id) },
-                        modifier = Modifier.tactilePress(0.90f),
+                        modifier = Modifier.size(40.dp).tactilePress(0.90f),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface
@@ -2615,7 +2812,8 @@ private fun WatchMetadataContent(
                     ) {
                         Icon(
                             imageVector = VeloIcons.Share,
-                            contentDescription = "Share"
+                            contentDescription = "Share",
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -3409,6 +3607,94 @@ private fun CommentsModalSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatGptMenuRow(
+    icon: ImageVector,
+    label: String,
+    value: String? = null,
+    showChevron: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(19.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false
+        )
+        Spacer(Modifier.width(10.dp))
+        if (!value.isNullOrBlank()) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.62f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        if (showChevron) {
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = VeloIcons.ChevronRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.58f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatGptSubOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 11.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (selected) Color(0xFFFF3B30) else Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = VeloIcons.Check,
+                contentDescription = "Selected",
+                tint = Color(0xFFFF3B30),
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
