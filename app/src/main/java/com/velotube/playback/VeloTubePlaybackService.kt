@@ -34,7 +34,7 @@ object VeloTubePlayerHost {
             sharedPlayer ?: run {
                 val appCtx = context.applicationContext
                 val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(2_500, 30_000, 350, 900)
+                    .setBufferDurationsMs(5_000, 45_000, 600, 1_500)
                     .build()
                 val selector = VeloTubeTrackSelector(appCtx).also { sharedTrackSelector = it }
                 ExoPlayer.Builder(appCtx)

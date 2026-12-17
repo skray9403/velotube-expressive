@@ -223,6 +223,12 @@ fun VeloTubeApp(
             isInWatchLater = menuVideo?.id in state.watchLaterIds,
             playlists = state.playlists,
             onDismiss = viewModel::closeContextMenu,
+            onPlayNextInQueue = {
+                menuVideo?.let { viewModel.playNextInQueue(it.id) }
+            },
+            onPlayLastInQueue = {
+                menuVideo?.let { viewModel.addToQueueEnd(it.id) }
+            },
             onToggleWatchLater = {
                 menuVideo?.let { viewModel.toggleWatchLater(it.id) }
             },

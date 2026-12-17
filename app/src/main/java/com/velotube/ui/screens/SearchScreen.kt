@@ -3,7 +3,11 @@ package com.velotube.ui.screens
 import com.velotube.ui.components.VeloIcons
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,7 +40,7 @@ import com.velotube.model.SearchScope
 import com.velotube.model.VeloTubeUiState
 import com.velotube.ui.components.VideoThumbnailArtwork
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
     state: VeloTubeUiState,
@@ -47,6 +51,7 @@ fun SearchScreen(
     modifier: Modifier = Modifier
 ) {
     val results = remember(state.visibleVideos, state.remoteSearchResults, state.searchQuery, state.searchScope) { state.searchResults() }
+    val haptics = LocalHapticFeedback.current
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -122,7 +127,13 @@ fun SearchScreen(
                     modifier = Modifier
                         .animateItem()
                         .fillMaxWidth()
-                        .clickable { onOpenVideo(video.id) }
+                        .combinedClickable(
+                            onClick = { onOpenVideo(video.id) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenVideoMenu(video.id)
+                            }
+                        )
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

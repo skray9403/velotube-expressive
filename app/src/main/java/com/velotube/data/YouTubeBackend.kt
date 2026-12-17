@@ -168,7 +168,7 @@ object YouTubeBackend {
                     XmlPullParser.END_TAG -> {
                         if (parser.name == "entry" && inEntry) {
                             inEntry = false
-                            if (videoId.isNotEmpty() && title.isNotEmpty() && !isShort) {
+                            if (videoId.isNotEmpty() && title.isNotEmpty() && !isShort && !title.contains("#short", ignoreCase = true)) {
                                 val (grad, glow) = palettePool[abs(videoId.hashCode()) % palettePool.size]
                                 val ageInfo = formatRelativeAge(published)
                                 results += Video(
@@ -696,6 +696,10 @@ object YouTubeBackend {
             targetList: MutableList<Video>
         ) {
             if (vid.length != 11 || title.isBlank() || targetList.any { it.id == vid }) return
+            // Strict Shorts filter: skip #shorts titles and <= 60s vertical clips
+            if (title.contains("#short", ignoreCase = true)) return
+            val parsedDur = parseDurationSeconds(durationText)
+            if (parsedDur in 1..60) return
             val chName = chNameRaw.ifBlank { "YouTube" }
             val chId = chIdRaw.ifBlank { "yt_${chName.lowercase().replace(Regex("[^a-z0-9]"), "")}" }
             if (!channelsById.containsKey(chId)) {
@@ -713,7 +717,7 @@ object YouTubeBackend {
             }
             val views = viewsRaw.ifBlank { "Recommended" }
             val age = ageRaw.ifBlank { "Recent" }
-            val dur = parseDurationSeconds(durationText).coerceAtLeast(60)
+            val dur = parsedDur
             val thumb = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
             val accent = palette[kotlin.math.abs(chId.hashCode()) % palette.size]
             val is4k = title.contains("4K", true) || title.contains("HDR", true)
@@ -744,6 +748,9 @@ object YouTubeBackend {
             if (targetList.size >= maxItems) return
             when (node) {
                 is JSONObject -> {
+                    if (node.has("reelShelfRenderer") || node.has("reelItemRenderer") || node.has("shortsLockupViewModel")) {
+                        return
+                    }
                     val vr = node.optJSONObject("videoRenderer")
                         ?: node.optJSONObject("gridVideoRenderer")
                         ?: node.optJSONObject("compactVideoRenderer")

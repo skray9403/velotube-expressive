@@ -202,9 +202,31 @@ class VeloTubeViewModel : ViewModel() {
         }
     }
 
+    fun playNextInQueue(videoId: String) {
+        _uiState.update { state ->
+            val updated = listOf(videoId) + state.queueVideoIds.filterNot { it == videoId }
+            state.copy(queueVideoIds = updated)
+        }
+        emitMessage("Playing next in queue")
+    }
+
+    fun addToQueueEnd(videoId: String) {
+        _uiState.update { state ->
+            val updated = state.queueVideoIds.filterNot { it == videoId } + videoId
+            state.copy(queueVideoIds = updated)
+        }
+        emitMessage("Added to end of queue")
+    }
+
     fun playNextVideo() {
         val state = _uiState.value
         val activeId = state.activeVideoId ?: return
+        val queuedId = state.queueVideoIds.firstOrNull { it != activeId }
+        if (queuedId != null) {
+            _uiState.update { it.copy(queueVideoIds = it.queueVideoIds.filterNot { id -> id == queuedId }) }
+            openVideo(queuedId)
+            return
+        }
         val next = state.visibleVideos.firstOrNull { it.id != activeId } ?: return
         openVideo(next.id)
     }

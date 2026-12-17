@@ -152,6 +152,7 @@ data class VeloTubeUiState(
     val isSyncing: Boolean = false,
     val lastSyncedLabel: String = "Synced",
     val settings: VeloTubeSettings = VeloTubeSettings(),
+    val queueVideoIds: List<String> = emptyList(),
     val contextMenuVideoId: String? = null
 ) {
     val currentRoute: VeloTubeRoute

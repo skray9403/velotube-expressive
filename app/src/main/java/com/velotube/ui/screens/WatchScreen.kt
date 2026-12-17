@@ -42,6 +42,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
+import android.view.SurfaceView
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -404,6 +411,7 @@ fun PersistentYouTubePlayerOverlay(
     var showUnlockHint by remember { mutableStateOf(false) }
     var activeSheetPage by remember { mutableStateOf(PlayerSheetPage.NONE) }
     var showCommentsSheet by remember { mutableStateOf(false) }
+    var showChaptersSheet by remember { mutableStateOf(false) }
     var lastLoadedVideoId by remember { mutableStateOf<String?>(null) }
     var isUsingDashMpd by remember { mutableStateOf(false) }
 
@@ -702,8 +710,9 @@ fun PersistentYouTubePlayerOverlay(
             exoPlayer.playWhenReady = state.isPlaying
             if (state.isPlaying) VeloTubePlayerHost.ensureServiceStarted(context)
         }
-        if (exoPlayer.playbackParameters.speed != state.playbackSpeed) {
-            exoPlayer.setPlaybackSpeed(state.playbackSpeed)
+        val desiredSpeed = if (isBoost2xActive) 2.0f else state.playbackSpeed
+        if (exoPlayer.playbackParameters.speed != desiredSpeed) {
+            exoPlayer.setPlaybackSpeed(desiredSpeed)
         }
         val targetRepeatMode = if (state.loopVideo) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         if (exoPlayer.repeatMode != targetRepeatMode) {
@@ -928,8 +937,9 @@ fun PersistentYouTubePlayerOverlay(
 
     var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(controlsVisible, state.isPlaying, isScreenLocked, isScrubbing) {
-        if (controlsVisible && state.isPlaying && !isScreenLocked && !isScrubbing) {
+    val isAnyOverlayOpen = activeSheetPage != PlayerSheetPage.NONE || showCommentsSheet || showChaptersSheet
+    LaunchedEffect(controlsVisible, state.isPlaying, isScreenLocked, isScrubbing, isAnyOverlayOpen) {
+        if (controlsVisible && state.isPlaying && !isScreenLocked && !isScrubbing && !isAnyOverlayOpen) {
             delay(3_200L)
             controlsVisible = false
         }
@@ -1062,6 +1072,14 @@ fun PersistentYouTubePlayerOverlay(
                         ) {
                             Spacer(modifier = Modifier.height(expandedPlayerH))
 
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        translationY = (if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value) * 90f
+                                    }
+                            ) {
                             WatchMetadataContent(
                                 state = state,
                                 video = if (!deArrowTitle.isNullOrBlank()) video.copy(title = deArrowTitle!!) else video,
@@ -1076,15 +1094,38 @@ fun PersistentYouTubePlayerOverlay(
                                 onOpenPlaylistMenu = onOpenPlaylistMenu,
                                 onShareVideo = onShareVideo,
                                 onCastClick = onCastClick,
-                                onOpenComments = { showCommentsSheet = true },
+                                onOpenComments = {
+                                    showChaptersSheet = false
+                                    showCommentsSheet = true
+                                },
                                 onOpenVideo = onOpenVideo,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .graphicsLayer {
-                                        translationY = (if (isDraggingCollapse) liveCollapseProgress else collapseProgress.value) * 90f
-                                    }
+                                modifier = Modifier.fillMaxSize()
                             )
+
+                            if (showCommentsSheet && !state.isFullscreen) {
+                                val comments = state.commentsByVideoId[video.id].orEmpty()
+                                DockedCommentsPanel(
+                                    comments = comments,
+                                    onDismiss = { showCommentsSheet = false },
+                                    onAddComment = { text -> onAddComment(video.id, text) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            if (showChaptersSheet && !state.isFullscreen) {
+                                DockedChaptersPanel(
+                                    video = video,
+                                    playback = playback,
+                                    currentTimeSec = currentTimeSec,
+                                    onDismiss = { showChaptersSheet = false },
+                                    onSelectChapter = { sec ->
+                                        exoPlayer.seekTo(sec * 1000L)
+                                        showChaptersSheet = false
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            }
                         }
                     }
                 }
@@ -1092,7 +1133,7 @@ fun PersistentYouTubePlayerOverlay(
 
             // 2. The SINGLE persistent Video Texture container — 100% GPU-driven morph + fluid 4-corner PiP
             val pipShadowMaxPx = with(density) { 14.dp.toPx() }
-            val pipCornerShape = remember { RoundedCornerShape(28.dp) }
+            val pipCornerShape = remember { RoundedCornerShape(12.dp) }
             Box(
                 modifier = Modifier
                     .width(if (effectiveFullscreen) screenW else expandedPlayerW)
@@ -1417,24 +1458,60 @@ fun PersistentYouTubePlayerOverlay(
                             )
                         }
                     }
-                    .pointerInput(video.id, isPipPhase, isScreenLocked, state.isPlaying, state.playbackSpeed, isInSystemPip) {
+                    // Dedicated 2-finger pinch-to-zoom (never conflicts with single-finger drag or 2x hold)
+                    .pointerInput(video.id, state.isFullscreen, isScreenLocked) {
+                        if (!state.isFullscreen || isScreenLocked) return@pointerInput
+                        awaitEachGesture {
+                            var cumulativeZoom = 1f
+                            var handledPinch = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    val zoomDelta = event.calculateZoom()
+                                    if (zoomDelta != 1f) {
+                                        cumulativeZoom *= zoomDelta
+                                        event.changes.forEach { it.consume() }
+                                        if (!handledPinch && cumulativeZoom > 1.12f) {
+                                            handledPinch = true
+                                            if (!fillFullscreen) {
+                                                fillFullscreen = true
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        } else if (!handledPinch && cumulativeZoom < 0.88f) {
+                                            handledPinch = true
+                                            if (fillFullscreen) {
+                                                fillFullscreen = false
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (pressedCount == 0) break
+                            }
+                        }
+                    }
+                    // Stable Tap / Double-Tap / Hold-for-2x gesture (keys never churn mid-press)
+                    .pointerInput(video.id) {
                         detectTapGestures(
                             onPress = {
-                                if (isExpandedPhase && !isScreenLocked && !isInSystemPip && state.isPlaying) {
-                                    val boostJob = scope.launch {
-                                        delay(260L)
+                                val canBoost = !isPipPhase && !isScreenLocked && !isInSystemPip
+                                var boostJob: kotlinx.coroutines.Job? = null
+                                if (canBoost) {
+                                    boostJob = scope.launch {
+                                        delay(280L)
                                         isBoost2xActive = true
                                         exoPlayer.setPlaybackSpeed(2.0f)
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
-                                    try {
-                                        tryAwaitRelease()
-                                    } finally {
-                                        boostJob.cancel()
-                                        if (isBoost2xActive) {
-                                            isBoost2xActive = false
-                                            exoPlayer.setPlaybackSpeed(state.playbackSpeed)
-                                        }
+                                }
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    boostJob?.cancel()
+                                    if (isBoost2xActive) {
+                                        isBoost2xActive = false
+                                        exoPlayer.setPlaybackSpeed(state.playbackSpeed)
                                     }
                                 }
                             },
@@ -1443,6 +1520,8 @@ fun PersistentYouTubePlayerOverlay(
                                     onExpand()
                                 } else if (isScreenLocked) {
                                     showUnlockHint = true
+                                } else if (activeSheetPage != PlayerSheetPage.NONE) {
+                                    activeSheetPage = PlayerSheetPage.NONE
                                 } else {
                                     controlsVisible = !controlsVisible
                                 }
@@ -1458,41 +1537,50 @@ fun PersistentYouTubePlayerOverlay(
                         )
                     }
             ) {
-                // Native Hardware-Accelerated TextureView with TRUE aspect ratio (NEVER stretched!)
+                // Hardware SurfaceView (direct HWC scanout, eliminates TextureView 1080p60 frame drops) + smooth zoom scale
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     val safeAr = videoAspectRatio.coerceIn(0.45f, 3.0f)
-                    val textureModifier = if (state.isFullscreen && fillFullscreen) {
-                        Modifier.fillMaxSize()
+                    val containerAr = if ((if (effectiveFullscreen) screenH else expandedPlayerH).value > 0f) {
+                        (if (effectiveFullscreen) screenW else expandedPlayerW).value / (if (effectiveFullscreen) screenH else expandedPlayerH).value
+                    } else 16f / 9f
+                    val targetFillScale = if (state.isFullscreen && fillFullscreen) {
+                        if (containerAr > safeAr) (containerAr / safeAr).coerceIn(1f, 1.85f)
+                        else (safeAr / containerAr).coerceIn(1f, 1.85f)
+                    } else 1f
+                    val animatedZoomScale by animateFloatAsState(
+                        targetValue = targetFillScale,
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                        label = "pinchZoomScale"
+                    )
+                    val videoModifier = if (containerAr > safeAr) {
+                        Modifier
+                            .fillMaxHeight()
+                            .aspectRatio(safeAr, matchHeightConstraintsFirst = true)
                     } else {
-                        // Compute exact Fit inside container: match height if container is wider than video, else match width
-                        val containerAr = if ((if (effectiveFullscreen) screenH else expandedPlayerH).value > 0f) {
-                            (if (effectiveFullscreen) screenW else expandedPlayerW).value / (if (effectiveFullscreen) screenH else expandedPlayerH).value
-                        } else 16f / 9f
-                        if (containerAr > safeAr) {
-                            Modifier
-                                .fillMaxHeight()
-                                .aspectRatio(safeAr, matchHeightConstraintsFirst = true)
-                        } else {
-                            Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(safeAr, matchHeightConstraintsFirst = false)
-                        }
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(safeAr, matchHeightConstraintsFirst = false)
                     }
 
                     AndroidView(
                         factory = { ctx ->
-                            TextureView(ctx).apply {
-                                isOpaque = true
-                                exoPlayer.setVideoTextureView(this)
+                            SurfaceView(ctx).apply {
+                                clipToOutline = true
+                                exoPlayer.setVideoSurfaceView(this)
                             }
                         },
-                        onRelease = { tv ->
-                            exoPlayer.clearVideoTextureView(tv)
+                        update = { sv ->
+                            sv.scaleX = animatedZoomScale
+                            sv.scaleY = animatedZoomScale
                         },
-                        modifier = textureModifier
+                        onReset = {},
+                        onRelease = { sv ->
+                            exoPlayer.clearVideoSurfaceView(sv)
+                        },
+                        modifier = videoModifier
                     )
                 }
 
@@ -2327,32 +2415,42 @@ fun PersistentYouTubePlayerOverlay(
                                         )
                                     }
 
-                                    if (currentChapter != null) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { activeSheetPage = PlayerSheetPage.CHAPTERS }
-                                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = currentChapter.title,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = Color.White.copy(alpha = 0.92f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Icon(
-                                                imageVector = VeloIcons.ChevronRight,
-                                                contentDescription = "Chapters",
-                                                tint = Color.White.copy(alpha = 0.85f),
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        if (currentChapter != null) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        if (state.isFullscreen) {
+                                                            activeSheetPage = PlayerSheetPage.CHAPTERS
+                                                        } else {
+                                                            showCommentsSheet = false
+                                                            showChaptersSheet = true
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = currentChapter.title,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Color.White.copy(alpha = 0.92f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Icon(
+                                                    imageVector = VeloIcons.ChevronRight,
+                                                    contentDescription = "Chapters",
+                                                    tint = Color.White.copy(alpha = 0.85f),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
                                         }
                                     }
-
-                                    Spacer(modifier = Modifier.weight(1f))
 
                                     if (state.isFullscreen) {
                                         Surface(
@@ -2513,78 +2611,59 @@ fun PersistentYouTubePlayerOverlay(
                             translationY = expandedPlayerYPx + (activePipY - expandedPlayerYPx) * prog
                             alpha = ((prog - 0.55f) / 0.45f).coerceIn(0f, 1f)
                         }
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                 ) {
-                    AnimatedVisibility(
-                        visible = pipControlsVisible || !state.isPlaying,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier.fillMaxSize()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent, Color.Black.copy(alpha = 0.24f))
+                                )
+                            )
                     ) {
-                        Box(
+                        IconButton(
+                            onClick = {
+                                pipControlsVisible = true
+                                onTogglePlayPause()
+                            },
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color.Black.copy(alpha = 0.56f),
+                                contentColor = Color.White
+                            ),
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.28f))
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                                .size(32.dp)
                         ) {
-                            IconButton(
-                                onClick = {
-                                    exoPlayer.pause()
-                                    exoPlayer.stop()
-                                    onDismiss()
-                                },
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = Color.Black.copy(alpha = 0.65f),
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(6.dp)
-                                    .size(34.dp)
-                            ) {
-                                Icon(
-                                    imageVector = VeloIcons.Close,
-                                    contentDescription = "Close mini player",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
+                                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
 
-                            IconButton(
-                                onClick = { onExpand() },
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = Color.Black.copy(alpha = 0.65f),
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(6.dp)
-                                    .size(34.dp)
-                            ) {
-                                Icon(
-                                    imageVector = VeloIcons.Fullscreen,
-                                    contentDescription = "Expand player",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    pipControlsVisible = true
-                                    onTogglePlayPause()
-                                },
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = Color.Black.copy(alpha = 0.68f),
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(46.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (state.isPlaying) VeloIcons.Pause else VeloIcons.PlayArrow,
-                                    contentDescription = if (state.isPlaying) "Pause" else "Play",
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
+                        IconButton(
+                            onClick = {
+                                exoPlayer.pause()
+                                exoPlayer.stop()
+                                onDismiss()
+                            },
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color.Black.copy(alpha = 0.56f),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = VeloIcons.Close,
+                                contentDescription = "Close mini player",
+                                modifier = Modifier.size(17.dp)
+                            )
                         }
                     }
 
@@ -2592,14 +2671,14 @@ fun PersistentYouTubePlayerOverlay(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .height(3.dp)
-                            .background(Color.White.copy(alpha = 0.25f))
+                            .height(2.5.dp)
+                            .background(Color.White.copy(alpha = 0.24f))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                .background(dynamicAccent)
+                                .background(Color(0xFFFF0033))
                         )
                     }
                 }
@@ -2608,7 +2687,7 @@ fun PersistentYouTubePlayerOverlay(
     }
 
     // Comments Bottom Sheet
-    if (showCommentsSheet) {
+    if (showCommentsSheet && state.isFullscreen) {
         val comments = state.commentsByVideoId[video.id].orEmpty()
         CommentsModalSheet(
             comments = comments,
@@ -2918,37 +2997,47 @@ private fun WatchMetadataContent(
 
         items(items = upNext, key = { "upnext_${it.id}" }, contentType = { "upnext_row" }) { nextVideo ->
             val nextChannel = state.channelFor(nextVideo.channelId)
+            val rowHaptics = LocalHapticFeedback.current
+            @OptIn(ExperimentalFoundationApi::class)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tactilePress(0.97f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onOpenVideo(nextVideo.id) }
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = { onOpenVideo(nextVideo.id) },
+                        onLongClick = {
+                            rowHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onOpenPlaylistMenu(nextVideo.id)
+                        }
+                    )
                     .padding(vertical = 4.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .width(146.dp)
                         .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                 ) {
                     VideoThumbnailArtwork(video = nextVideo, modifier = Modifier.fillMaxSize())
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.78f),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                    ) {
-                        Text(
-                            text = nextVideo.durationFormatted,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
+                    if (nextVideo.durationSec > 0) {
+                        Surface(
+                            color = Color(0xD909090B),
+                            shape = RoundedCornerShape(5.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
+                        ) {
+                            Text(
+                                text = nextVideo.durationFormatted,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
 
@@ -3752,6 +3841,326 @@ private fun ChatGptSubOptionRow(
                 tint = accentColor,
                 modifier = Modifier.size(18.dp)
             )
+        }
+    }
+}
+
+
+@Composable
+private fun DockedCommentsPanel(
+    comments: List<VideoComment>,
+    onDismiss: () -> Unit,
+    onAddComment: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var draft by remember { mutableStateOf("") }
+    var sortNewest by remember { mutableStateOf(false) }
+    val sortedComments = remember(comments, sortNewest) {
+        if (sortNewest) comments.reversed() else comments
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
+            ) {
+                Text(
+                    text = "Comments",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = comments.size.toString(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = VeloIcons.Close,
+                        contentDescription = "Close comments",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                listOf(false to "Top", true to "Newest").forEach { (isNewest, label) ->
+                    val selected = sortNewest == isNewest
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { sortNewest = isNewest }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                if (sortedComments.isEmpty()) {
+                    item(key = "no_comments") {
+                        Text(
+                            text = "No comments yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                } else {
+                    items(items = sortedComments, key = { it.id }, contentType = { "docked_comment" }) { comment ->
+                        val initial = comment.author.removePrefix("@").firstOrNull()?.uppercase() ?: "U"
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            ) {
+                                Text(
+                                    text = initial,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "${comment.author} · ${comment.age}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = comment.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = VeloIcons.ThumbUp,
+                                        contentDescription = "Like comment",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Icon(
+                                        imageVector = VeloIcons.ThumbDown,
+                                        contentDescription = "Dislike comment",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("Add a comment...", style = MaterialTheme.typography.bodyMedium) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = {
+                        if (draft.isNotBlank()) {
+                            onAddComment(draft)
+                            draft = ""
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Post")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockedChaptersPanel(
+    video: Video,
+    playback: ExtractedPlayback?,
+    currentTimeSec: Int,
+    onDismiss: () -> Unit,
+    onSelectChapter: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val chapters = playback?.chapters.orEmpty()
+    val activeChapter = remember(chapters, currentTimeSec) {
+        chapters.lastOrNull { it.startSeconds <= currentTimeSec }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)
+            ) {
+                Text(
+                    text = "Chapters",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = VeloIcons.Close,
+                        contentDescription = "Close chapters",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                if (chapters.isEmpty()) {
+                    item(key = "no_chapters") {
+                        Text(
+                            text = "No chapters available.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                } else {
+                    items(
+                        items = chapters,
+                        key = { "${it.startSeconds}_${it.title}" },
+                        contentType = { "docked_chapter" }
+                    ) { ch ->
+                        val isCurrent = activeChapter == ch
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (isCurrent) MaterialTheme.colorScheme.surfaceContainerLow
+                                    else Color.Transparent
+                                )
+                                .clickable { onSelectChapter(ch.startSeconds) }
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(104.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .border(
+                                        1.dp,
+                                        if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                            ) {
+                                VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = ch.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = formatTime(ch.startSeconds),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFF60A5FA),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

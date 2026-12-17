@@ -33,7 +33,11 @@ import androidx.compose.ui.layout.ContentScale
 import com.velotube.data.ThumbnailCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.composed
@@ -690,6 +694,7 @@ fun WatchLaterCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SubscriptionVideoCard(
     video: Video,
@@ -702,11 +707,18 @@ fun SubscriptionVideoCard(
     modifier: Modifier = Modifier
 ) {
     val extendedColors = LocalVeloTubeColors.current
+    val haptics = LocalHapticFeedback.current
     val thumbShape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onVideoClick)
+            .combinedClickable(
+                onClick = onVideoClick,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onMenuClick()
+                }
+            )
             .padding(horizontal = 16.dp)
     ) {
         // Monolith Matte 16:9 thumbnail — crisp 12dp radius + 1dp hairline border
@@ -737,19 +749,21 @@ fun SubscriptionVideoCard(
                 }
             }
 
-            Surface(
-                color = Color(0xD909090B),
-                shape = RoundedCornerShape(6.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-            ) {
-                Text(
-                    text = video.durationFormatted,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+            if (video.durationSec > 0) {
+                Surface(
+                    color = Color(0xD909090B),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = video.durationFormatted,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
 
             if (progress > 0.02f) {
@@ -909,6 +923,8 @@ fun LayeredVideoContextMenu(
     isInWatchLater: Boolean,
     playlists: List<Playlist>,
     onDismiss: () -> Unit,
+    onPlayNextInQueue: () -> Unit = {},
+    onPlayLastInQueue: () -> Unit = {},
     onToggleWatchLater: () -> Unit,
     onTogglePlaylist: (String) -> Unit,
     showGoToChannel: Boolean = true,
@@ -968,6 +984,26 @@ fun LayeredVideoContextMenu(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                            ContextMenuRow(
+                                icon = VeloIcons.PlayArrow,
+                                label = "Play next in queue",
+                                onClick = {
+                                    onPlayNextInQueue()
+                                    onDismiss()
+                                }
+                            )
+                            ContextMenuRow(
+                                icon = VeloIcons.PlaylistAdd,
+                                label = "Play last in queue",
+                                onClick = {
+                                    onPlayLastInQueue()
+                                    onDismiss()
+                                }
                             )
                             ContextMenuRow(
                                 icon = VeloIcons.Schedule,
