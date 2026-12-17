@@ -29,9 +29,27 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("VELOTUBE_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("VELOTUBE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("VELOTUBE_KEY_ALIAS")
+                keyPassword = System.getenv("VELOTUBE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            val hasReleaseKeystore = !System.getenv("VELOTUBE_KEYSTORE_PATH").isNullOrBlank()
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn("VELOTUBE_KEYSTORE_PATH not set; falling back to debug signing for local/CI build.")
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

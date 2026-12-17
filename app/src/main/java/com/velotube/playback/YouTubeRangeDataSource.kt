@@ -7,6 +7,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import com.velotube.data.SecurityGuards
 import java.io.IOException
 
 /**
@@ -50,7 +51,7 @@ class YouTubeRangeDataSource(
     @Throws(IOException::class)
     override fun open(dataSpec: DataSpec): Long {
         val host = dataSpec.uri.host.orEmpty()
-        val isGoogleVideo = host.contains("googlevideo.com", ignoreCase = true)
+        val isGoogleVideo = SecurityGuards.matchesDomain(host, "googlevideo.com")
         val needsChunking = isGoogleVideo &&
             (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > chunkSizeBytes)
 

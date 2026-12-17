@@ -74,6 +74,13 @@ object VeloTubeLocalStore {
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
     }
 
+    fun clearFeedCache() {
+        val helper = dbHelper ?: return
+        runCatching {
+            helper.writableDatabase.delete(TABLE_CACHE, null, null)
+        }
+    }
+
     fun saveWatchPosition(videoId: String, positionMs: Long, durationMs: Long) {
         val helper = dbHelper ?: return
         if (videoId.isBlank() || positionMs < 0L) return

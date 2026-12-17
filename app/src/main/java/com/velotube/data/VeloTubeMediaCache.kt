@@ -16,12 +16,13 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 
 @OptIn(UnstableApi::class)
 object VeloTubeMediaCache {
     private const val TAG = "VeloTubeCache"
     private const val MAX_CACHE_BYTES = 100L * 1024L * 1024L // 100 MB LRU disk cache
+    private const val MAX_PREFETCHED_TRACKED = 200
 
     @Volatile
     private var appContext: Context? = null
@@ -29,7 +30,12 @@ object VeloTubeMediaCache {
     @Volatile
     private var simpleCache: SimpleCache? = null
 
-    private val prefetchedUrls = ConcurrentHashMap.newKeySet<String>()
+    private val prefetchedUrls: MutableSet<String> = Collections.synchronizedSet(
+        object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+                size > MAX_PREFETCHED_TRACKED
+        }.let { Collections.newSetFromMap(it) }
+    )
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -61,11 +67,11 @@ object VeloTubeMediaCache {
 
     suspend fun prefetchFirstBytes(url: String, userAgent: String, maxBytes: Long) {
         val ctx = appContext ?: return
+        if (!SecurityGuards.isTrustedMediaOrCaptionHttpsUrl(url)) return
         if (!prefetchedUrls.add(url)) return
         withContext(Dispatchers.IO) {
             runCatching {
                 val headers = buildMap {
-                    NewPipeEngine.youtubeCookies?.let { put("Cookie", it) }
                     put("Origin", "https://www.youtube.com")
                     put("Referer", "https://www.youtube.com/")
                 }
@@ -86,6 +92,18 @@ object VeloTubeMediaCache {
                 Log.i(TAG, "PREFETCH_WARMED ${maxBytes / 1024}KB")
             }.onFailure {
                 prefetchedUrls.remove(url)
+            }
+        }
+    }
+
+    suspend fun clearAll() {
+        prefetchedUrls.clear()
+        val cache = simpleCache ?: return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                cache.keys.toList().forEach { key ->
+                    cache.removeResource(key)
+                }
             }
         }
     }

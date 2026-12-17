@@ -28,7 +28,7 @@ class ChunkedYouTubeDataSource(
     ) : DataSource.Factory {
         private val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(userAgent)
-            .setAllowCrossProtocolRedirects(true)
+            .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(12_000)
 

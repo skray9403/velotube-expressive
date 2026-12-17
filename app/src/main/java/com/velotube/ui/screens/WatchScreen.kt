@@ -587,14 +587,13 @@ fun PersistentYouTubePlayerOverlay(
         isBuffering = true
         if (resumePosMs == 0L) isVideoReady = false
 
-        val dataSourceFactory: DataSource.Factory = if (playback.engineName == "InnerTube-Fallback") {
+        val dataSourceFactory: DataSource.Factory = if (playback.engineName == "InnerTube Fallback") {
             ChunkedYouTubeDataSource.Factory(playback.userAgent)
         } else {
-            val headers = buildMap {
-                NewPipeEngine.youtubeCookies?.let { put("Cookie", it) }
-                put("Origin", "https://www.youtube.com")
-                put("Referer", "https://www.youtube.com/")
-            }
+            val headers = mapOf(
+                "Origin" to "https://www.youtube.com",
+                "Referer" to "https://www.youtube.com/"
+            )
             val upstreamFactory = OkHttpDataSource.Factory(NewPipeEngine.sharedOkHttpClient)
                 .setUserAgent(playback.userAgent)
                 .setDefaultRequestProperties(headers)

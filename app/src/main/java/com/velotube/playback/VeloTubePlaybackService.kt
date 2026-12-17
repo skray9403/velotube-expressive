@@ -3,8 +3,8 @@ package com.velotube.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Process
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -92,6 +92,17 @@ object VeloTubePlayerHost {
 
 @OptIn(UnstableApi::class)
 class VeloTubePlaybackService : MediaSessionService() {
+    companion object {
+        private val TRUSTED_SYSTEM_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.google.android.projection.gearhead",
+            "com.google.android.wearable.app",
+            "com.android.bluetooth",
+            "com.google.android.bluetooth",
+            "com.android.bluetoothmidiservice"
+        )
+    }
+
     private var mediaSession: MediaSession? = null
 
     override fun onCreate() {
@@ -108,6 +119,30 @@ class VeloTubePlaybackService : MediaSessionService() {
         )
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityPi)
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    if (controller.uid == Process.myUid()) {
+                        return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+                    }
+                    val isTrustedSystemController = controller.uid == Process.SYSTEM_UID ||
+                        controller.packageName in TRUSTED_SYSTEM_PACKAGES
+                    if (!isTrustedSystemController) {
+                        return MediaSession.ConnectionResult.reject()
+                    }
+                    val restrictedPlayerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                        .buildUpon()
+                        .remove(Player.COMMAND_SET_MEDIA_ITEM)
+                        .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                        .remove(Player.COMMAND_SET_MEDIA_ITEMS_METADATA)
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailablePlayerCommands(restrictedPlayerCommands)
+                        .build()
+                }
+            })
             .build()
     }
 

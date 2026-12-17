@@ -1,6 +1,7 @@
 package com.velotube.data
 
 import android.util.Log
+import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
@@ -8,7 +9,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 data class SponsorBlockSegment(
@@ -41,22 +41,24 @@ data class SponsorBlockSegment(
 object SponsorBlockClient {
     private const val TAG = "VeloTubeSB"
     private const val CACHE_TTL_MS = 20 * 60 * 1000L
+    private const val MAX_RESPONSE_BYTES = 1024 * 1024
 
     private data class CachedSegments(val segments: List<SponsorBlockSegment>, val timestampMs: Long)
-    private val cache = ConcurrentHashMap<String, CachedSegments>()
+    private val cache = LruCache<String, CachedSegments>(128)
 
     suspend fun fetchSegments(videoId: String): List<SponsorBlockSegment> = withContext(Dispatchers.IO) {
-        if (videoId.length < 8) return@withContext emptyList()
+        if (!SecurityGuards.isValidVideoId(videoId)) return@withContext emptyList()
         val now = System.currentTimeMillis()
-        cache[videoId]?.let { entry ->
+        cache.get(videoId)?.let { entry ->
             if (now - entry.timestampMs < CACHE_TTL_MS) return@withContext entry.segments
         }
 
+        val hashPrefix = SecurityGuards.sha256HexPrefix(videoId, 4)
         val categories = URLEncoder.encode(
             """["sponsor","intro","outro","selfpromo","interaction"]""",
             "UTF-8"
         )
-        val url = "https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=$categories"
+        val url = "https://sponsor.ajay.app/api/skipSegments/$hashPrefix?categories=$categories"
         val result = runCatching {
             val req = Request.Builder()
                 .url(url)
@@ -65,9 +67,20 @@ object SponsorBlockClient {
                 .build()
             NewPipeEngine.sharedOkHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
-                val body = resp.body?.string().orEmpty()
+                val body = resp.body?.byteStream()?.use {
+                    SecurityGuards.readBoundedText(it, MAX_RESPONSE_BYTES)
+                }.orEmpty()
                 if (body.isBlank()) return@use emptyList()
-                val arr = JSONArray(body)
+                val bucketArr = JSONArray(body)
+                var matchedSegments: JSONArray? = null
+                for (i in 0 until bucketArr.length()) {
+                    val bucketObj = bucketArr.optJSONObject(i) ?: continue
+                    if (bucketObj.optString("videoID") == videoId) {
+                        matchedSegments = bucketObj.optJSONArray("segments")
+                        break
+                    }
+                }
+                val arr = matchedSegments ?: return@use emptyList()
                 buildList {
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
@@ -89,10 +102,10 @@ object SponsorBlockClient {
                 }.sortedBy { it.startSec }
             }
         }.onFailure {
-            Log.d(TAG, "SponsorBlock lookup skipped for $videoId: ${it.message}")
+            Log.d(TAG, "SponsorBlock lookup skipped")
         }.getOrDefault(emptyList())
 
-        cache[videoId] = CachedSegments(result, now)
+        cache.put(videoId, CachedSegments(result, now))
         result
     }
 }

@@ -335,7 +335,7 @@ object YouTubeBackend {
         fetchSponsor: Boolean
     ): VideoEnrichment = withContext(Dispatchers.IO) {
         coroutineScope {
-            val rydDeferred = if (fetchDislikes) {
+            val rydDeferred = if (fetchDislikes && SecurityGuards.isValidVideoId(videoId)) {
                 async {
                     runCatching {
                         val conn = (URL("https://returnyoutubedislikeapi.com/votes?videoId=$videoId").openConnection() as HttpURLConnection).apply {
@@ -344,7 +344,8 @@ object YouTubeBackend {
                         }
                         try {
                             if (conn.responseCode != 200) return@runCatching null
-                            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                            val raw = conn.inputStream.use { SecurityGuards.readBoundedText(it, 256 * 1024) }
+                            val json = JSONObject(raw)
                             Pair(json.optInt("likes", -1), json.optInt("dislikes", -1))
                         } finally {
                             conn.disconnect()
@@ -353,26 +354,8 @@ object YouTubeBackend {
                 }
             } else null
 
-            val sbDeferred = if (fetchSponsor && durationSec > 0) {
-                async {
-                    runCatching {
-                        val conn = (URL("https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&category=sponsor").openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 5_000
-                            readTimeout = 5_000
-                        }
-                        try {
-                            if (conn.responseCode != 200) return@runCatching null
-                            val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
-                            val seg = arr.optJSONObject(0)?.optJSONArray("segment") ?: return@runCatching null
-                            val start = (seg.optDouble(0, 0.0) / durationSec.toDouble()).toFloat().coerceIn(0f, 1f)
-                            val end = (seg.optDouble(1, 0.0) / durationSec.toDouble()).toFloat().coerceIn(start, 1f)
-                            if (end > start) SponsorSegment(start, end) else null
-                        } finally {
-                            conn.disconnect()
-                        }
-                    }.getOrNull()
-                }
-            } else null
+            // SponsorBlock is handled with k-anonymity SHA-256 hash-prefix lookup in SponsorBlockClient
+            val sbDeferred: kotlinx.coroutines.Deferred<SponsorSegment?>? = null
 
             val ryd = rydDeferred?.await()
             val sb = sbDeferred?.await()
@@ -672,11 +655,25 @@ object YouTubeBackend {
                     setRequestProperty("Origin", "https://www.youtube.com")
                     setRequestProperty("X-Origin", "https://www.youtube.com")
                 }
-                val payload = """{"browseId":"$browseId","context":{"client":{"clientName":"WEB","clientVersion":"2.20250312.00.00","hl":"en","gl":"US"}}}"""
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode !in 200..299) return null
-                val raw = conn.inputStream.bufferedReader().use { it.readText() }
-                JSONObject(raw)
+                val payload = JSONObject().apply {
+                    put("browseId", browseId)
+                    put("context", JSONObject().apply {
+                        put("client", JSONObject().apply {
+                            put("clientName", "WEB")
+                            put("clientVersion", "2.20250312.00.00")
+                            put("hl", "en")
+                            put("gl", "US")
+                        })
+                    })
+                }.toString()
+                try {
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    if (conn.responseCode !in 200..299) return null
+                    val raw = conn.inputStream.use { SecurityGuards.readBoundedText(it, 6 * 1024 * 1024) }
+                    JSONObject(raw)
+                } finally {
+                    conn.disconnect()
+                }
             } catch (_: Exception) {
                 null
             }

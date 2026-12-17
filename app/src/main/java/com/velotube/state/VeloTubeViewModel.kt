@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.velotube.data.NewPipeEngine
 import com.velotube.data.PoTokenManager
 import com.velotube.data.VeloTubeLocalStore
+import com.velotube.data.VeloTubeMediaCache
 import com.velotube.data.YouTubeBackend
 import com.velotube.model.FeedFilter
 import com.velotube.model.SampleData
@@ -14,6 +15,7 @@ import com.velotube.model.VeloTubeRoute
 import com.velotube.model.VeloTubeSettings
 import com.velotube.model.VeloTubeUiState
 import com.velotube.model.VideoComment
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -292,6 +294,11 @@ class VeloTubeViewModel : ViewModel() {
         )
         if (signedIn) {
             refreshYouTubeFeed(silent = false)
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                VeloTubeLocalStore.clearFeedCache()
+                VeloTubeMediaCache.clearAll()
+            }
         }
         val activeId = _uiState.value.activeVideoId
         if (activeId != null) {

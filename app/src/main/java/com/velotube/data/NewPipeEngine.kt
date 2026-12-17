@@ -164,8 +164,23 @@ object NewPipeEngine {
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .retryOnConnectionFailure(true)
+            .addNetworkInterceptor { chain ->
+                val req = chain.request()
+                val urlStr = req.url.toString()
+                if (!SecurityGuards.isTrustedYouTubeHttpsUrl(urlStr) &&
+                    (req.header("Cookie") != null || req.header("Authorization") != null)
+                ) {
+                    val stripped = req.newBuilder()
+                        .removeHeader("Cookie")
+                        .removeHeader("Authorization")
+                        .build()
+                    chain.proceed(stripped)
+                } else {
+                    chain.proceed(req)
+                }
+            }
             .build()
     }
 
@@ -177,7 +192,17 @@ object NewPipeEngine {
         val cleaned = cookies?.trim()?.takeIf { it.isNotBlank() }
         youtubeCookies = cleaned
         appContext?.getSharedPreferences("velotube_auth", Context.MODE_PRIVATE)?.edit()?.apply {
-            if (cleaned != null) putString("yt_cookies", cleaned) else remove("yt_cookies")
+            if (cleaned != null) {
+                val encrypted = SecurityGuards.encryptSecret(cleaned)
+                if (encrypted != null) {
+                    putString("yt_cookies", encrypted)
+                } else {
+                    // Fail closed: never persist plaintext credentials if Keystore fails
+                    remove("yt_cookies")
+                }
+            } else {
+                remove("yt_cookies")
+            }
             apply()
         }
         playbackCache.clear()
@@ -215,11 +240,21 @@ object NewPipeEngine {
 
     fun initAuthPersistence(context: Context) {
         appContext = context.applicationContext
-        val saved = context.applicationContext
+        val prefs = context.applicationContext
             .getSharedPreferences("velotube_auth", Context.MODE_PRIVATE)
-            .getString("yt_cookies", null)
+        val saved = prefs.getString("yt_cookies", null)
         if (!saved.isNullOrBlank() && youtubeCookies.isNullOrBlank()) {
-            youtubeCookies = saved
+            val (decrypted, wasPlaintext) = SecurityGuards.decryptSecret(saved)
+            if (!decrypted.isNullOrBlank()) {
+                youtubeCookies = decrypted
+                if (wasPlaintext) {
+                    val migrated = SecurityGuards.encryptSecret(decrypted)
+                    prefs.edit().apply {
+                        if (migrated != null) putString("yt_cookies", migrated) else remove("yt_cookies")
+                        apply()
+                    }
+                }
+            }
         }
     }
 
@@ -521,9 +556,9 @@ object NewPipeEngine {
                 }
             }
 
-            // Attach signed-in YouTube Premium cookies + SAPISIDHASH if configured by user
+            // Attach signed-in YouTube Premium cookies + SAPISIDHASH strictly to HTTPS YouTube hosts
             val cookies = youtubeCookies
-            if (!cookies.isNullOrBlank() && request.url().contains("youtube.com")) {
+            if (!cookies.isNullOrBlank() && SecurityGuards.isTrustedYouTubeHttpsUrl(request.url())) {
                 builder.header("Cookie", cookies)
                 buildSapisidHashHeader(cookies)?.let { authHeader ->
                     builder.header("Authorization", authHeader)
@@ -544,7 +579,9 @@ object NewPipeEngine {
                 if (code == 429) {
                     throw ReCaptchaException("reCaptcha Challenge requested", request.url())
                 }
-                val responseBody = resp.body?.string().orEmpty()
+                val responseBody = resp.body?.byteStream()?.use {
+                    SecurityGuards.readBoundedText(it, 6 * 1024 * 1024)
+                }.orEmpty()
                 val headers = resp.headers.toMultimap()
                 return Response(code, resp.message, headers, responseBody, resp.request.url.toString())
             }
@@ -569,26 +606,46 @@ object NewPipeEngine {
     }
 
     private fun fetchHdrSupplementStreams(videoId: String): List<VideoQualityOption> {
+        if (!SecurityGuards.isValidVideoId(videoId)) return emptyList()
         val clients = listOf(
             Triple(
-                """{"clientName":"ANDROID","clientVersion":"20.10.38","deviceMake":"Google","deviceModel":"Pixel 8a","androidSdkVersion":35,"osName":"Android","osVersion":"15"}""",
+                JSONObject().apply {
+                    put("clientName", "ANDROID")
+                    put("clientVersion", "20.10.38")
+                    put("deviceMake", "Google")
+                    put("deviceModel", "Pixel 8a")
+                    put("androidSdkVersion", 35)
+                    put("osName", "Android")
+                    put("osVersion", "15")
+                },
                 "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
                 "ANDROID"
             ),
             Triple(
-                """{"clientName":"IOS","clientVersion":"20.10.4","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"}""",
+                JSONObject().apply {
+                    put("clientName", "IOS")
+                    put("clientVersion", "20.10.4")
+                    put("deviceMake", "Apple")
+                    put("deviceModel", "iPhone16,2")
+                    put("osName", "iPhone")
+                    put("osVersion", "18.3.2.22D82")
+                },
                 "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 "IOS"
             )
         )
-        for ((clientJson, ua, tag) in clients) {
+        for ((clientObj, ua, tag) in clients) {
             try {
                 val poBundle = PoTokenManager.getCachedBundle()
-                val visitorData = poBundle?.visitorData?.takeIf { it.isNotBlank() }
-                val poPart = poBundle?.poToken?.takeIf { it.isNotBlank() }
-                    ?.let { ",\"serviceIntegrityDimensions\":{\"poToken\":\"$it\"}" }
-                    .orEmpty()
-                val payload = """{"videoId":"$videoId","context":{"client":$clientJson}$poPart}"""
+                val visitorData = poBundle?.visitorData?.takeIf { SecurityGuards.isSafeToken(it) }
+                val payloadObj = JSONObject().apply {
+                    put("videoId", videoId)
+                    put("context", JSONObject().put("client", clientObj))
+                    poBundle?.poToken?.takeIf { SecurityGuards.isSafeToken(it) }?.let { pt ->
+                        put("serviceIntegrityDimensions", JSONObject().put("poToken", pt))
+                    }
+                }
+                val payload = payloadObj.toString()
                 val reqBuilder = OkRequest.Builder()
                     .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                     .header("Content-Type", "application/json")
@@ -603,7 +660,9 @@ object NewPipeEngine {
                     .build()
                 hdrClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use
-                    val bodyStr = resp.body?.string().orEmpty()
+                    val bodyStr = resp.body?.byteStream()?.use {
+                        SecurityGuards.readBoundedText(it, 4 * 1024 * 1024)
+                    }.orEmpty()
                     if (bodyStr.isBlank()) return@use
                     val rootJson = JSONObject(bodyStr)
                     val adaptive = rootJson.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")

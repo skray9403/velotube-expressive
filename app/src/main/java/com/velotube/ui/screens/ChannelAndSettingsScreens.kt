@@ -29,8 +29,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.velotube.data.SecurityGuards
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -428,9 +431,20 @@ fun SettingsScreen(
                                 WebView(ctx).apply {
                                     this.settings.javaScriptEnabled = true
                                     this.settings.domStorageEnabled = true
+                                    this.settings.allowFileAccess = false
+                                    this.settings.allowContentAccess = false
+                                    this.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                     webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): Boolean {
+                                            return !SecurityGuards.isTrustedSignInHttpsUrl(request?.url?.toString())
+                                        }
+
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             super.onPageFinished(view, url)
+                                            if (!SecurityGuards.isTrustedYouTubeHttpsUrl(url)) return
                                             val cookies = CookieManager.getInstance()
                                                 .getCookie("https://www.youtube.com")
                                             if (!cookies.isNullOrBlank() &&
@@ -443,6 +457,10 @@ fun SettingsScreen(
                                     }
                                     loadUrl("https://m.youtube.com/")
                                 }
+                            },
+                            onRelease = { webView ->
+                                webView.stopLoading()
+                                webView.destroy()
                             },
                             modifier = Modifier.fillMaxSize()
                         )
