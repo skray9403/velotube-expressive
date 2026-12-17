@@ -109,7 +109,7 @@ object YouTubeBackend {
             }.awaitAll()
                 .flatten()
                 .distinctBy { it.id }
-                .take(20)
+                .take(60)
         }
     }
 
@@ -137,7 +137,7 @@ object YouTubeBackend {
             var isShort = false
 
             var eventType = parser.eventType
-            while (eventType != XmlPullParser.END_DOCUMENT && results.size < 5) {
+            while (eventType != XmlPullParser.END_DOCUMENT && results.size < 12) {
                 when (eventType) {
                     XmlPullParser.START_TAG -> {
                         val tag = parser.name
@@ -186,7 +186,7 @@ object YouTubeBackend {
                                     qualityBadge = "YouTube HD",
                                     likesCount = likes,
                                     dislikesCount = (likes / 45).coerceAtLeast(1),
-                                    captionLine = "Live captions available in player",
+                                    captionLine = "",
                                     artworkGradient = grad,
                                     ambientGlow = glow,
                                     thumbnailUrl = thumbnail.ifEmpty { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
@@ -301,7 +301,7 @@ object YouTubeBackend {
                                     qualityBadge = "YouTube HD",
                                     likesCount = 0,
                                     dislikesCount = 0,
-                                    captionLine = "Live captions available in player",
+                                    captionLine = "",
                                     artworkGradient = grad,
                                     ambientGlow = glow,
                                     thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
@@ -684,71 +684,147 @@ object YouTubeBackend {
             Color(0xFFFB8C00), Color(0xFF8E24AA), Color(0xFF00ACC1)
         )
 
+        fun appendVideoNode(
+            vid: String,
+            title: String,
+            chNameRaw: String,
+            chIdRaw: String,
+            avatar: String?,
+            viewsRaw: String,
+            ageRaw: String,
+            durationText: String,
+            targetList: MutableList<Video>
+        ) {
+            if (vid.length != 11 || title.isBlank() || targetList.any { it.id == vid }) return
+            val chName = chNameRaw.ifBlank { "YouTube" }
+            val chId = chIdRaw.ifBlank { "yt_${chName.lowercase().replace(Regex("[^a-z0-9]"), "")}" }
+            if (!channelsById.containsKey(chId)) {
+                val initials = chName.split(" ").filter { it.isNotBlank() }
+                    .take(2).joinToString("") { it.first().uppercase() }.ifBlank { "YT" }
+                channelsById[chId] = Channel(
+                    id = chId,
+                    name = chName,
+                    handle = "@${chName.lowercase().replace(Regex("[^a-z0-9]"), "")}",
+                    initials = initials,
+                    subscriberCount = "YouTube",
+                    accentColor = palette[kotlin.math.abs(chId.hashCode()) % palette.size],
+                    avatarUrl = avatar
+                )
+            }
+            val views = viewsRaw.ifBlank { "Recommended" }
+            val age = ageRaw.ifBlank { "Recent" }
+            val dur = parseDurationSeconds(durationText).coerceAtLeast(60)
+            val thumb = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+            val accent = palette[kotlin.math.abs(chId.hashCode()) % palette.size]
+            val is4k = title.contains("4K", true) || title.contains("HDR", true)
+            targetList += Video(
+                id = vid,
+                channelId = chId,
+                title = title,
+                durationSec = dur,
+                initialProgress = 0f,
+                viewsLabel = views,
+                ageLabel = age,
+                isToday = age.contains("hour", true) || age.contains("min", true),
+                is4kHdr = is4k,
+                isLongForm = dur >= 1200,
+                tag = if (is4k) "4K HDR" else "HD",
+                qualityBadge = if (is4k) "4K HDR" else "YouTube HD",
+                likesCount = 0,
+                dislikesCount = 0,
+                captionLine = "",
+                artworkGradient = listOf(accent, Color(0xFF121216)),
+                ambientGlow = accent,
+                thumbnailUrl = thumb,
+                isRealYouTube = true
+            )
+        }
+
         fun collectVideos(node: Any?, targetList: MutableList<Video>, maxItems: Int) {
             if (targetList.size >= maxItems) return
             when (node) {
                 is JSONObject -> {
                     val vr = node.optJSONObject("videoRenderer")
+                        ?: node.optJSONObject("gridVideoRenderer")
+                        ?: node.optJSONObject("compactVideoRenderer")
                     if (vr != null) {
                         val vid = vr.optString("videoId")
                         val title = extractRunsText(vr.optJSONObject("title"))
-                        if (vid.length == 11 && title.isNotBlank() && targetList.none { it.id == vid }) {
-                            val chName = extractRunsText(vr.optJSONObject("ownerText"))
-                                .ifBlank { extractRunsText(vr.optJSONObject("longBylineText")) }
-                                .ifBlank { "YouTube" }
-                            val chId = extractChannelId(vr.optJSONObject("ownerText"))
-                                .ifBlank { extractChannelId(vr.optJSONObject("longBylineText")) }
-                                .ifBlank { "yt_${chName.lowercase().replace(Regex("[^a-z0-9]"), "")}" }
-                            val avatar = vr.optJSONObject("channelThumbnailSupportedRenderers")
-                                ?.optJSONObject("channelThumbnailWithLinkRenderer")
-                                ?.optJSONObject("thumbnail")
-                                ?.optJSONArray("thumbnails")
+                        val chName = extractRunsText(vr.optJSONObject("ownerText"))
+                            .ifBlank { extractRunsText(vr.optJSONObject("longBylineText")) }
+                            .ifBlank { extractRunsText(vr.optJSONObject("shortBylineText")) }
+                        val chId = extractChannelId(vr.optJSONObject("ownerText"))
+                            .ifBlank { extractChannelId(vr.optJSONObject("longBylineText")) }
+                            .ifBlank { extractChannelId(vr.optJSONObject("shortBylineText")) }
+                        val avatar = vr.optJSONObject("channelThumbnailSupportedRenderers")
+                            ?.optJSONObject("channelThumbnailWithLinkRenderer")
+                            ?.optJSONObject("thumbnail")
+                            ?.optJSONArray("thumbnails")
+                            ?.optJSONObject(0)?.optString("url")
+                            ?.takeIf { it.isNotBlank() }
+                        val views = extractRunsText(vr.optJSONObject("shortViewCountText"))
+                            .ifBlank { extractRunsText(vr.optJSONObject("viewCountText")) }
+                        val age = extractRunsText(vr.optJSONObject("publishedTimeText"))
+                        val durText = extractRunsText(vr.optJSONObject("lengthText"))
+                        appendVideoNode(vid, title, chName, chId, avatar, views, age, durText, targetList)
+                    }
+
+                    val lockup = node.optJSONObject("lockupViewModel")
+                    if (lockup != null && !lockup.optString("contentType").contains("PLAYLIST", true)) {
+                        val vid = lockup.optString("contentId")
+                        if (vid.length == 11) {
+                            val metaVm = lockup.optJSONObject("metadata")
+                                ?.optJSONObject("lockupMetadataViewModel")
+                            val title = metaVm?.optJSONObject("title")?.optString("content").orEmpty()
+                            val metaRows = metaVm?.optJSONObject("metadata")
+                                ?.optJSONObject("contentMetadataViewModel")
+                                ?.optJSONArray("metadataRows")
+                            val parts = mutableListOf<String>()
+                            if (metaRows != null) {
+                                for (r in 0 until metaRows.length()) {
+                                    val rowParts = metaRows.optJSONObject(r)?.optJSONArray("metadataParts") ?: continue
+                                    for (p in 0 until rowParts.length()) {
+                                        val txt = rowParts.optJSONObject(p)?.optJSONObject("text")?.optString("content").orEmpty().trim()
+                                        if (txt.isNotBlank()) parts += txt
+                                    }
+                                }
+                            }
+                            val chName = parts.firstOrNull().orEmpty()
+                            val views = parts.firstOrNull { it.contains("view", true) }.orEmpty()
+                            val age = parts.firstOrNull { it.contains("ago", true) || it.contains("Streamed", true) }.orEmpty()
+                            val avatar = metaVm?.optJSONObject("image")
+                                ?.optJSONObject("decoratedAvatarViewModel")
+                                ?.optJSONObject("avatar")
+                                ?.optJSONObject("avatarViewModel")
+                                ?.optJSONObject("image")
+                                ?.optJSONArray("sources")
                                 ?.optJSONObject(0)?.optString("url")
                                 ?.takeIf { it.isNotBlank() }
-                            if (!channelsById.containsKey(chId)) {
-                                val initials = chName.split(" ").filter { it.isNotBlank() }
-                                    .take(2).joinToString("") { it.first().uppercase() }.ifBlank { "YT" }
-                                channelsById[chId] = Channel(
-                                    id = chId,
-                                    name = chName,
-                                    handle = "@${chName.lowercase().replace(Regex("[^a-z0-9]"), "")}",
-                                    initials = initials,
-                                    subscriberCount = "YouTube",
-                                    accentColor = palette[kotlin.math.abs(chId.hashCode()) % palette.size],
-                                    avatarUrl = avatar
-                                )
+                            var durText = ""
+                            val overlays = lockup.optJSONObject("contentImage")
+                                ?.optJSONObject("thumbnailViewModel")
+                                ?.optJSONArray("overlays")
+                            if (overlays != null) {
+                                for (o in 0 until overlays.length()) {
+                                    val badges = overlays.optJSONObject(o)
+                                        ?.optJSONObject("thumbnailOverlayBadgeViewModel")
+                                        ?.optJSONArray("thumbnailBadges") ?: continue
+                                    for (b in 0 until badges.length()) {
+                                        val candidate = badges.optJSONObject(b)
+                                            ?.optJSONObject("thumbnailBadgeViewModel")
+                                            ?.optString("text").orEmpty().trim()
+                                        if (candidate.contains(":")) {
+                                            durText = candidate
+                                            break
+                                        }
+                                    }
+                                    if (durText.isNotEmpty()) break
+                                }
                             }
-                            val views = extractRunsText(vr.optJSONObject("shortViewCountText"))
-                                .ifBlank { extractRunsText(vr.optJSONObject("viewCountText")) }
-                                .ifBlank { "Recommended" }
-                            val age = extractRunsText(vr.optJSONObject("publishedTimeText")).ifBlank { "For you" }
-                            val dur = parseDurationSeconds(extractRunsText(vr.optJSONObject("lengthText"))).coerceAtLeast(60)
-                            val thumb = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
-                            val accent = palette[kotlin.math.abs(chId.hashCode()) % palette.size]
-                            val is4k = title.contains("4K", true) || title.contains("HDR", true)
-                            targetList += Video(
-                                id = vid,
-                                channelId = chId,
-                                title = title,
-                                durationSec = dur,
-                                initialProgress = 0f,
-                                viewsLabel = views,
-                                ageLabel = age,
-                                isToday = age.contains("hour", true) || age.contains("min", true),
-                                is4kHdr = is4k,
-                                isLongForm = dur >= 1200,
-                                tag = if (is4k) "4K HDR" else "HD",
-                                qualityBadge = if (is4k) "4K HDR" else "YouTube HD",
-                                likesCount = 0,
-                                dislikesCount = 0,
-                                captionLine = "Live captions available in player",
-                                artworkGradient = listOf(accent, Color(0xFF121216)),
-                                ambientGlow = accent,
-                                thumbnailUrl = thumb,
-                                isRealYouTube = true
-                            )
+                            appendVideoNode(vid, title, chName, "", avatar, views, age, durText, targetList)
                         }
                     }
+
                     val keys = node.keys()
                     while (keys.hasNext()) {
                         collectVideos(node.opt(keys.next()), targetList, maxItems)
@@ -807,13 +883,16 @@ object YouTubeBackend {
             }
         }
 
+        postAuthBrowse("FEsubscriptions")?.let { subsJson ->
+            collectVideos(subsJson, homeVideos, maxItems = 40)
+        }
         postAuthBrowse("FEwhat_to_watch")?.let { rootJson ->
-            collectVideos(rootJson, homeVideos, maxItems = 24)
+            collectVideos(rootJson, homeVideos, maxItems = 60)
         }
         postAuthBrowse("FElibrary")?.let { libJson ->
             collectPlaylists(libJson)
             val libVids = mutableListOf<Video>()
-            collectVideos(libJson, libVids, maxItems = 15)
+            collectVideos(libJson, libVids, maxItems = 20)
             libVids.forEach { v ->
                 historyIds += v.id
                 if (homeVideos.none { it.id == v.id }) homeVideos += v

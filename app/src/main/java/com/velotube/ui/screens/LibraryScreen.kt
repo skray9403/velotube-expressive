@@ -21,35 +21,32 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.velotube.model.VeloTubeUiState
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.runtime.remember
 import com.velotube.ui.components.ChannelAvatar
-import com.velotube.ui.components.expressivePressScale
+import com.velotube.ui.components.ContinueWatchingCard
 import com.velotube.ui.components.VideoThumbnailArtwork
-import com.velotube.ui.components.WatchLaterCard
 
 private enum class LibraryBucket(val title: String) {
     WATCH_LATER("Watch later"),
@@ -88,172 +85,195 @@ fun LibraryScreen(
         onRefresh = onSyncNow,
         modifier = modifier.fillMaxSize()
     ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = 8.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 148.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        item(key = "stats_grid") {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(horizontal = 16.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LibraryStatCard(
-                        label = "Watch later",
-                        value = watchLaterVideos.size.toString(),
-                        onClick = { selectedBucket = LibraryBucket.WATCH_LATER },
-                        modifier = Modifier.weight(1f)
-                    )
-                    LibraryStatCard(
-                        label = "Liked videos",
-                        value = likedVideos.size.toString(),
-                        onClick = { selectedBucket = LibraryBucket.LIKED },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LibraryStatCard(
-                        label = "Watch history",
-                        value = recentHistory.size.toString(),
-                        onClick = { selectedBucket = LibraryBucket.HISTORY },
-                        modifier = Modifier.weight(1f)
-                    )
-                    LibraryStatCard(
-                        label = "Subscriptions",
-                        value = subscribedChannels.size.toString(),
-                        onClick = { selectedBucket = LibraryBucket.SUBSCRIPTIONS },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        item(key = "subscribed_channels") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Subscribed channels",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(state.channels, key = { it.id }, contentType = { "channel_tile" }) { channel ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .width(72.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onOpenChannel(channel.id) }
-                                .semantics(mergeDescendants = true) {}
-                                .padding(vertical = 4.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = 12.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 20.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(22.dp)
+        ) {
+            if (recentHistory.isNotEmpty()) {
+                item(key = "continue_watching", contentType = "continue_watching") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Continue watching",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            ChannelAvatar(channel = channel, size = 54.dp, onClick = null)
-                            Text(
-                                text = channel.name,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (recentHistory.isNotEmpty()) {
-            item(key = "recent_history") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Recent history",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(recentHistory, key = { "hist_${it.id}" }, contentType = { "history_card" }) { video ->
-                            WatchLaterCard(
-                                video = video,
-                                channel = state.channelFor(video.channelId),
-                                onClick = { onOpenVideo(video.id) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item(key = "playlists") {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(horizontal = 16.dp)
-            ) {
-                Text(
-                    text = "Your playlists",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column {
-                        state.playlists.forEachIndexed { index, playlist ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = playlist.videoIds.isNotEmpty()) {
-                                        playlist.videoIds.firstOrNull()?.let(onOpenVideo)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = playlist.name,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    val count = playlist.videoIds.size
-                                    Text(
-                                        text = if (count == 1) "1 video" else "$count videos",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                FilledTonalIconButton(
-                                    onClick = { playlist.videoIds.firstOrNull()?.let(onOpenVideo) },
-                                    enabled = playlist.videoIds.isNotEmpty()
-                                ) {
-                                    Icon(
-                                        imageVector = VeloIcons.PlayArrow,
-                                        contentDescription = "Play ${playlist.name}"
-                                    )
-                                }
-                            }
-                            if (index < state.playlists.lastIndex) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
+                            items(
+                                items = recentHistory,
+                                key = { "cw_${it.id}" },
+                                contentType = { "cw_card" }
+                            ) { video ->
+                                ContinueWatchingCard(
+                                    video = video,
+                                    channel = state.channelFor(video.channelId),
+                                    progress = state.progressFor(video.id),
+                                    onClick = { onOpenVideo(video.id) }
                                 )
                             }
                         }
                     }
                 }
             }
-        }
-    }
 
+            // Monolith Matte typographic list rows (replaces uniform 2x2 stat boxes)
+            item(key = "library_rows", contentType = "library_rows") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Column {
+                        LibraryCollectionRow(
+                            icon = VeloIcons.Bookmark,
+                            label = "Watch later",
+                            count = watchLaterVideos.size,
+                            onClick = { selectedBucket = LibraryBucket.WATCH_LATER }
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        LibraryCollectionRow(
+                            icon = VeloIcons.ThumbUp,
+                            label = "Liked videos",
+                            count = likedVideos.size,
+                            onClick = { selectedBucket = LibraryBucket.LIKED }
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        LibraryCollectionRow(
+                            icon = VeloIcons.VideoLibrary,
+                            label = "Watch history",
+                            count = recentHistory.size,
+                            onClick = { selectedBucket = LibraryBucket.HISTORY }
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        LibraryCollectionRow(
+                            icon = VeloIcons.Subscriptions,
+                            label = "Subscriptions",
+                            count = subscribedChannels.size,
+                            onClick = { selectedBucket = LibraryBucket.SUBSCRIPTIONS }
+                        )
+                    }
+                }
+            }
+
+            if (state.channels.isNotEmpty()) {
+                item(key = "subscribed_channels", contentType = "channels_row") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Channels",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(state.channels, key = { it.id }, contentType = { "channel_tile" }) { channel ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .width(72.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onOpenChannel(channel.id) }
+                                        .semantics(mergeDescendants = true) {}
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    ChannelAvatar(channel = channel, size = 50.dp, onClick = null)
+                                    Text(
+                                        text = channel.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.playlists.isNotEmpty()) {
+                item(key = "playlists", contentType = "playlists_card") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) {
+                        Text(
+                            text = "Playlists",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column {
+                                state.playlists.forEachIndexed { index, playlist ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(enabled = playlist.videoIds.isNotEmpty()) {
+                                                playlist.videoIds.firstOrNull()?.let(onOpenVideo)
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = playlist.name,
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            val count = playlist.videoIds.size
+                                            Text(
+                                                text = if (count == 1) "1 video" else "$count videos",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        FilledTonalIconButton(
+                                            onClick = { playlist.videoIds.firstOrNull()?.let(onOpenVideo) },
+                                            enabled = playlist.videoIds.isNotEmpty()
+                                        ) {
+                                            Icon(
+                                                imageVector = VeloIcons.PlayArrow,
+                                                contentDescription = "Play ${playlist.name}"
+                                            )
+                                        }
+                                    }
+                                    if (index < state.playlists.lastIndex) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     selectedBucket?.let { bucket ->
@@ -273,7 +293,7 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable {
                                     selectedBucket = null
                                     onOpenChannel(channel.id)
@@ -313,7 +333,7 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         selectedBucket = null
                                         onOpenVideo(video.id)
@@ -325,7 +345,7 @@ fun LibraryScreen(
                                     modifier = Modifier
                                         .width(104.dp)
                                         .height(58.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(8.dp))
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -351,35 +371,43 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun LibraryStatCard(
+private fun LibraryCollectionRow(
+    icon: ImageVector,
     label: String,
-    value: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    count: Int,
+    onClick: () -> Unit
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier
-            .expressivePressScale(interaction, 0.96f)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {}
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Icon(
+            imageVector = VeloIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }

@@ -2,6 +2,7 @@ package com.velotube.ui.screens
 
 import com.velotube.ui.components.VeloIcons
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -115,8 +116,9 @@ fun SearchScreen(
             items(results, key = { "search_${it.id}" }, contentType = { "search_row" }) { video ->
                 val channel = state.channelFor(video.channelId)
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
+                    shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .animateItem()
                         .fillMaxWidth()
@@ -132,7 +134,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .width(124.dp)
                                 .height(70.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(8.dp))
                         )
                         Column(
                             modifier = Modifier.weight(1f),

@@ -477,14 +477,7 @@ fun ChannelAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        channel.accentColor.copy(alpha = 0.82f),
-                        channel.accentColor.copy(alpha = 0.34f)
-                    )
-                )
-            )
+            .background(channel.accentColor.copy(alpha = 0.85f))
             .then(
                 if (onClick != null) {
                     Modifier
@@ -532,23 +525,7 @@ fun VideoThumbnailArtwork(
     }
 
     Box(
-        modifier = modifier.drawWithCache {
-            val baseBrush = Brush.linearGradient(colors = video.artworkGradient)
-            val glowCenter = Offset(size.width * 0.72f, size.height * 0.3f)
-            val glowRadius = size.maxDimension * 0.65f
-            val glowBrush = Brush.radialGradient(
-                colors = listOf(video.ambientGlow.copy(alpha = 0.42f), Color.Transparent),
-                center = glowCenter,
-                radius = glowRadius
-            )
-            val accentCenter = Offset(size.width * 0.22f, size.height * 0.78f)
-            val accentRadius = size.minDimension * 0.36f
-            onDrawBehind {
-                drawRect(brush = baseBrush)
-                drawCircle(brush = glowBrush, radius = glowRadius, center = glowCenter)
-                drawCircle(color = Color.White.copy(alpha = 0.05f), radius = accentRadius, center = accentCenter)
-            }
-        }
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
     ) {
         val loaded = bitmap
         val imageAlpha by animateFloatAsState(
@@ -583,11 +560,10 @@ fun ContinueWatchingCard(
     Surface(
         onClick = onClick,
         interactionSource = cwInteraction,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier
-            .width(236.dp)
-            .expressivePressScale(cwInteraction, 0.96f)
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.width(236.dp)
     ) {
         Column {
             Box(
@@ -726,22 +702,43 @@ fun SubscriptionVideoCard(
     modifier: Modifier = Modifier
 ) {
     val extendedColors = LocalVeloTubeColors.current
+    val thumbShape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onVideoClick)
+            .padding(horizontal = 16.dp)
     ) {
-        // True edge-to-edge 16:9 thumbnail (0.dp margin, 0.dp radius, zero badge clutter)
+        // Monolith Matte 16:9 thumbnail — crisp 12dp radius + 1dp hairline border
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .background(Color(0xFF121215))
+                .clip(thumbShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, thumbShape)
         ) {
             VideoThumbnailArtwork(video = video, modifier = Modifier.fillMaxSize())
 
+            if (video.is4kHdr) {
+                Surface(
+                    color = Color(0xD909090B),
+                    shape = RoundedCornerShape(5.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = "4K",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
             Surface(
-                color = Color(0xCC000000),
+                color = Color(0xD909090B),
                 shape = RoundedCornerShape(6.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -761,7 +758,7 @@ fun SubscriptionVideoCard(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.24f))
+                        .background(Color.White.copy(alpha = 0.22f))
                 ) {
                     Box(
                         modifier = Modifier
@@ -775,14 +772,14 @@ fun SubscriptionVideoCard(
 
         Row(
             verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 6.dp)
+                .padding(top = 10.dp, bottom = 2.dp)
         ) {
             ChannelAvatar(
                 channel = channel,
-                size = 36.dp,
+                size = 34.dp,
                 onClick = onChannelClick
             )
             Column(
@@ -806,7 +803,7 @@ fun SubscriptionVideoCard(
             }
             IconButton(
                 onClick = onMenuClick,
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(44.dp)
             ) {
                 Icon(
                     imageVector = VeloIcons.MoreVert,
@@ -1203,86 +1200,80 @@ fun VeloTubeBottomNavBar(
     onSelectTab: (VeloTubeRoute) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (!visible) return
     val haptics = LocalHapticFeedback.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val slideOffsetPx = remember(density) { with(density) { 104.dp.toPx() } }
-    val showProgress = animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 1900f),
-        label = "floatingDockShow"
-    )
-
     val tabs = remember {
         listOf(
             Triple(VeloTubeRoute.Home, VeloIcons.Subscriptions, "Home"),
             Triple(VeloTubeRoute.Search, VeloIcons.Search, "Search"),
-            Triple(VeloTubeRoute.Library, VeloIcons.VideoLibrary, "You")
+            Triple(VeloTubeRoute.Library, VeloIcons.VideoLibrary, "Library")
         )
     }
 
-    Box(
-        contentAlignment = Alignment.BottomCenter,
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(bottom = 12.dp)
-            .graphicsLayer {
-                val p = showProgress.value
-                translationY = (1f - p) * slideOffsetPx
-                alpha = p.coerceIn(0f, 1f)
-            }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier.fillMaxWidth()
     ) {
-        Surface(
-            color = Color(0xE6141418),
-            shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.10f)),
-            shadowElevation = 0.dp
-        ) {
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 modifier = Modifier
-                    .height(46.dp)
-                    .padding(horizontal = 5.dp)
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .padding(horizontal = 12.dp)
             ) {
-                tabs.forEach { (route, icon, desc) ->
+                tabs.forEach { (route, icon, label) ->
                     val selected = when (route) {
-                        is VeloTubeRoute.Home -> currentRoute is VeloTubeRoute.Home
+                        is VeloTubeRoute.Home -> currentRoute is VeloTubeRoute.Home || currentRoute is VeloTubeRoute.Watch
                         is VeloTubeRoute.Search -> currentRoute is VeloTubeRoute.Search
                         is VeloTubeRoute.Library -> currentRoute is VeloTubeRoute.Library
                         else -> false
                     }
-                    val pillScale by animateFloatAsState(
-                        targetValue = if (selected) 1f else 0.92f,
-                        animationSpec = spring(dampingRatio = 0.96f, stiffness = 2000f),
-                        label = "tabScale_$desc"
-                    )
-                    Surface(
-                        onClick = {
-                            if (visible) {
+                    val contentColor = if (selected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Tab) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectTab(route)
                             }
-                        },
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.72f),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .width(52.dp)
-                            .tactilePress(0.84f)
-                            .graphicsLayer {
-                                scaleX = pillScale
-                                scaleY = pillScale
-                            }
+                            .padding(vertical = 6.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(52.dp)
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.surfaceContainerHighest
+                                    else Color.Transparent
+                                )
+                        ) {
                             Icon(
                                 imageVector = icon,
-                                contentDescription = desc,
+                                contentDescription = label,
+                                tint = contentColor,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor,
+                            maxLines = 1
+                        )
                     }
                 }
             }

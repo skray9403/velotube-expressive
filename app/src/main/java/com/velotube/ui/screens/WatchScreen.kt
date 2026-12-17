@@ -2739,8 +2739,9 @@ private fun WatchMetadataContent(
                     .padding(horizontal = 14.dp, vertical = 2.dp)
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.height(40.dp)
                 ) {
                     Row(
@@ -2753,7 +2754,7 @@ private fun WatchMetadataContent(
                             modifier = Modifier
                                 .height(40.dp)
                                 .tactilePress(0.92f)
-                                .clip(RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp))
+                                .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp))
                                 .background(if (isLiked) activeRed.copy(alpha = 0.18f) else Color.Transparent)
                                 .clickable { onToggleLike(video.id) }
                                 .padding(horizontal = 13.dp)
@@ -2784,7 +2785,7 @@ private fun WatchMetadataContent(
                             modifier = Modifier
                                 .height(40.dp)
                                 .tactilePress(0.92f)
-                                .clip(RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp))
+                                .clip(RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
                                 .background(if (isDisliked) activeRed.copy(alpha = 0.18f) else Color.Transparent)
                                 .clickable { onToggleDislike(video.id) }
                                 .padding(horizontal = 13.dp)
@@ -2875,13 +2876,13 @@ private fun WatchMetadataContent(
         // Expressive Comments Preview Card
         item(key = "comments_preview") {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tactilePress(0.98f)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onOpenComments)
             ) {
                 Column(

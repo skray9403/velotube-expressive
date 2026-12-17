@@ -211,7 +211,7 @@ fun VeloTubeApp(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 88.dp)
+                .padding(bottom = 72.dp)
         )
 
         val menuVideo = state.contextMenuVideoId?.let { id ->
@@ -243,6 +243,7 @@ fun VeloTubeApp(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RouteScaffold(
     route: VeloTubeRoute,
@@ -252,22 +253,10 @@ private fun RouteScaffold(
     val channelTitle = (route as? VeloTubeRoute.ChannelDetail)?.let {
         state.channelFor(it.channelId).name
     }
-    val showBottomBar = route !is VeloTubeRoute.Settings
-    var dockVisible by remember(route) { mutableStateOf(true) }
-    val dockScrollConnection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y < -8f && dockVisible) {
-                    dockVisible = false
-                } else if (available.y > 8f && !dockVisible) {
-                    dockVisible = true
-                }
-                return Offset.Zero
-            }
-        }
-    }
+    val showBottomBar = route !is VeloTubeRoute.Settings && !state.isFullscreen && !state.isPlayerExpanded
+    val fastSlide = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
+    val fastFade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
-    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -289,16 +278,22 @@ private fun RouteScaffold(
                     onCastClick = viewModel::notifyCastPrompt
                 )
             }
+        },
+        bottomBar = {
+            if (showBottomBar) {
+                VeloTubeBottomNavBar(
+                    currentRoute = route,
+                    visible = true,
+                    onSelectTab = viewModel::selectTopLevelTab
+                )
+            }
         }
     ) { innerPadding ->
         val contentModifier = Modifier
             .fillMaxSize()
-            .nestedScroll(dockScrollConnection)
             .padding(top = innerPadding.calculateTopPadding())
 
         val baseRoute = if (route is VeloTubeRoute.Watch) VeloTubeRoute.Home else route
-        val fastSlide = tween<IntOffset>(durationMillis = 180)
-        val fastFade = tween<Float>(durationMillis = 130)
 
         AnimatedContent(
             targetState = baseRoute,
@@ -378,14 +373,5 @@ private fun RouteScaffold(
                 }
             }
         }
-    }
-    if (showBottomBar && !state.isFullscreen) {
-        VeloTubeBottomNavBar(
-            currentRoute = route,
-            visible = dockVisible && !state.isPlayerExpanded,
-            onSelectTab = viewModel::selectTopLevelTab,
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
-    }
     }
 }

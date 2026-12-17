@@ -475,7 +475,7 @@ class VeloTubeViewModel : ViewModel() {
             } else null
 
             val rssVideos = if (authSync == null || authSync.homeVideos.isEmpty()) {
-                YouTubeBackend.fetchSubscriptionsFeed(_uiState.value.channels.take(4))
+                YouTubeBackend.fetchSubscriptionsFeed(_uiState.value.channels.take(15))
             } else emptyList()
 
             val liveVideos = if (authSync != null && authSync.homeVideos.isNotEmpty()) {
