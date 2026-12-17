@@ -94,8 +94,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.animation.core.spring
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import com.velotube.model.Channel
 import com.velotube.model.Playlist
 import com.velotube.model.VeloTubeRoute

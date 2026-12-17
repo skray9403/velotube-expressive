@@ -2697,7 +2697,7 @@ fun PersistentYouTubePlayerOverlay(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun WatchMetadataContent(
     state: VeloTubeUiState,
@@ -2998,7 +2998,6 @@ private fun WatchMetadataContent(
         items(items = upNext, key = { "upnext_${it.id}" }, contentType = { "upnext_row" }) { nextVideo ->
             val nextChannel = state.channelFor(nextVideo.channelId)
             val rowHaptics = LocalHapticFeedback.current
-            @OptIn(ExperimentalFoundationApi::class)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
