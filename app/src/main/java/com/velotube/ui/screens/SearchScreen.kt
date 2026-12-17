@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -58,9 +57,9 @@ fun SearchScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "scope_chips") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(SearchScope.entries, key = { it.name }) { scope ->
+        item(key = "scope_chips", contentType = "scope_chips") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SearchScope.entries.forEach { scope ->
                     FilterChip(
                         selected = state.searchScope == scope,
                         onClick = { onSelectScope(scope) },
@@ -70,7 +69,7 @@ fun SearchScreen(
             }
         }
 
-        item(key = "section_label") {
+        item(key = "section_label", contentType = "section_label") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -94,25 +93,9 @@ fun SearchScreen(
                 )
             }
         }
-        if (false) item(key = "unused_section_label") {
-            Text(
-                text = if (state.searchQuery.isBlank()) {
-                    when (state.searchScope) {
-                        SearchScope.LIBRARY -> "From your library"
-                        SearchScope.YOUTUBE -> "Recommended"
-                        SearchScope.ALL -> "From your subscriptions"
-                    }
-                } else {
-                    "Results (${results.size})"
-                },
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
 
         if (results.isEmpty()) {
-            item(key = "empty_search") {
+            item(key = "empty_search", contentType = "empty_state") {
                 Column(
                     modifier = Modifier.padding(vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)

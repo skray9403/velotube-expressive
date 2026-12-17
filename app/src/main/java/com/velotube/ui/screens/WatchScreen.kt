@@ -96,6 +96,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -696,17 +697,18 @@ fun PersistentYouTubePlayerOverlay(
         if (state.isPlaying) VeloTubePlayerHost.ensureServiceStarted(context)
     }
 
-    LaunchedEffect(state.isPlaying) {
-        exoPlayer.playWhenReady = state.isPlaying
-        if (state.isPlaying) VeloTubePlayerHost.ensureServiceStarted(context)
-    }
-
-    LaunchedEffect(state.playbackSpeed) {
-        exoPlayer.setPlaybackSpeed(state.playbackSpeed)
-    }
-
-    LaunchedEffect(state.loopVideo) {
-        exoPlayer.repeatMode = if (state.loopVideo) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    SideEffect {
+        if (exoPlayer.playWhenReady != state.isPlaying) {
+            exoPlayer.playWhenReady = state.isPlaying
+            if (state.isPlaying) VeloTubePlayerHost.ensureServiceStarted(context)
+        }
+        if (exoPlayer.playbackParameters.speed != state.playbackSpeed) {
+            exoPlayer.setPlaybackSpeed(state.playbackSpeed)
+        }
+        val targetRepeatMode = if (state.loopVideo) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        if (exoPlayer.repeatMode != targetRepeatMode) {
+            exoPlayer.repeatMode = targetRepeatMode
+        }
     }
 
     var controlsVisible by remember { mutableStateOf(true) }
@@ -714,6 +716,8 @@ fun PersistentYouTubePlayerOverlay(
     val latestStatsVisible by rememberUpdatedState(state.statsForNerds)
     val latestIsScrubbing by rememberUpdatedState(isScrubbing)
     val latestCaptionsEnabled by rememberUpdatedState(state.captionsEnabled)
+    val latestSponsorAutoSkip by rememberUpdatedState(state.settings.sponsorBlockAutoSkip)
+    val latestSponsorSegments by rememberUpdatedState(sponsorSegments)
 
     // Immediately sync UI timestamp when controls or Stats for nerds become visible
     LaunchedEffect(controlsVisible, state.statsForNerds) {
@@ -741,9 +745,9 @@ fun PersistentYouTubePlayerOverlay(
                         onLiveProgress(video.id, (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
                     }
                     // SponsorBlock auto-skip
-                    if (state.settings.sponsorBlockAutoSkip && !isScrubbing && sponsorSegments.isNotEmpty()) {
+                    if (latestSponsorAutoSkip && !latestIsScrubbing && latestSponsorSegments.isNotEmpty()) {
                         val posSec = pos / 1000f
-                        val activeSeg = sponsorSegments.firstOrNull { seg ->
+                        val activeSeg = latestSponsorSegments.firstOrNull { seg ->
                             seg.uuid !in skippedSegmentIds && posSec >= seg.startSec && posSec < seg.endSec - 0.5f
                         }
                         if (activeSeg != null) {
@@ -2391,15 +2395,18 @@ fun PersistentYouTubePlayerOverlay(
                                             .fillMaxWidth()
                                             .padding(bottom = 6.dp)
                                     ) {
-                                        val previewW = 148.dp
-                                        val maxOffset = (maxWidth - previewW).coerceAtLeast(0.dp)
-                                        val targetX = (maxWidth * scrubFraction.coerceIn(0f, 1f) - previewW / 2f)
-                                            .coerceIn(0.dp, maxOffset)
+                                        val previewWPx = with(density) { 148.dp.roundToPx() }
+                                        val maxWidthPx = constraints.maxWidth
+                                        val maxOffsetPx = (maxWidthPx - previewWPx).coerceAtLeast(0)
                                         StoryboardScrubPreview(
                                             storyboards = playback?.storyboards.orEmpty(),
                                             positionSec = scrubSec,
                                             chapterTitle = scrubChapter,
-                                            modifier = Modifier.offset(x = targetX)
+                                            modifier = Modifier.offset {
+                                                val xPx = ((maxWidthPx * scrubFraction.coerceIn(0f, 1f)).toInt() - previewWPx / 2)
+                                                    .coerceIn(0, maxOffsetPx)
+                                                IntOffset(x = xPx, y = 0)
+                                            }
                                         )
                                     }
                                 }
@@ -2908,7 +2915,7 @@ private fun WatchMetadataContent(
             )
         }
 
-        items(items = upNext, key = { "upnext_${it.id}" }) { nextVideo ->
+        items(items = upNext, key = { "upnext_${it.id}" }, contentType = { "upnext_row" }) { nextVideo ->
             val nextChannel = state.channelFor(nextVideo.channelId)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -3124,7 +3131,7 @@ private fun QualityPickerSheet(
                     onClick = { onSelect(null) }
                 )
             }
-            items(items = qualities, key = { it.id }) { q ->
+            items(items = qualities, key = { it.id }, contentType = { "quality_row" }) { q ->
                 val sub = buildString {
                     if (q.isPremiumEnhanced) append("Enhanced bitrate · ")
                     if (q.codec.isNotBlank()) append(q.codec)
@@ -3212,7 +3219,7 @@ private fun PlaybackSpeedSheet(
         )
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(presets) { speed ->
+            items(items = presets, key = { it }, contentType = { "speed_preset" }) { speed ->
                 val active = kotlin.math.abs(currentSpeed - speed) < 0.02f
                 Surface(
                     color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -3261,7 +3268,7 @@ private fun CaptionsPickerSheet(
                     onClick = { onSelect(null) }
                 )
             }
-            items(items = captions, key = { it.id }) { cap ->
+            items(items = captions, key = { it.id }, contentType = { "caption_row" }) { cap ->
                 SelectionRow(
                     title = cap.label,
                     subtitle = if (cap.isAutoGenerated) "Auto-generated" else null,
@@ -3294,7 +3301,7 @@ private fun AudioTrackPickerSheet(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.heightIn(max = 320.dp)
         ) {
-            items(items = tracks, key = { it.id }) { track ->
+            items(items = tracks, key = { it.id }, contentType = { "audio_track_row" }) { track ->
                 SelectionRow(
                     title = track.label,
                     subtitle = "${track.codec} · ${track.bitrate} kbps",
@@ -3352,12 +3359,15 @@ private fun ChaptersSheet(
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
         )
+        val activeChapter = remember(chapters, currentTimeSec) {
+            chapters.lastOrNull { it.startSeconds <= currentTimeSec }
+        }
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.heightIn(max = 360.dp)
         ) {
-            items(items = chapters, key = { "${it.startSeconds}_${it.title}" }) { ch ->
-                val isCurrent = chapters.lastOrNull { it.startSeconds <= currentTimeSec } == ch
+            items(items = chapters, key = { "${it.startSeconds}_${it.title}" }, contentType = { "chapter_row" }) { ch ->
+                val isCurrent = activeChapter == ch
                 SelectionRow(
                     title = ch.title,
                     subtitle = formatTime(ch.startSeconds),
@@ -3628,7 +3638,7 @@ private fun CommentsModalSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.heightIn(max = 380.dp)
             ) {
-                items(items = comments, key = { it.id }) { comment ->
+                items(items = comments, key = { it.id }, contentType = { "comment_row" }) { comment ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = RoundedCornerShape(16.dp),

@@ -53,10 +53,11 @@ object CaptionEngine {
                         SecurityGuards.readBoundedText(it, MAX_CAPTION_BYTES)
                     }.orEmpty()
                     if (body.isBlank()) return@use emptyList()
-                    when {
+                    val rawCues = when {
                         body.contains("WEBVTT") -> parseVtt(body)
                         else -> parseXmlCaptions(body)
                     }
+                    rawCues.sortedBy { it.startMs }
                 }
             }.onFailure {
                 Log.w(TAG, "Caption load failed")
@@ -74,7 +75,26 @@ object CaptionEngine {
 
     fun activeCueAt(cues: List<CaptionCue>, positionMs: Long): String? {
         if (cues.isEmpty()) return null
-        return cues.lastOrNull { positionMs in it.startMs..it.endMs }?.text
+        var low = 0
+        var high = cues.lastIndex
+        var candidate = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (cues[mid].startMs <= positionMs) {
+                candidate = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        var idx = candidate
+        while (idx >= 0) {
+            val cue = cues[idx]
+            if (positionMs in cue.startMs..cue.endMs) return cue.text
+            if (positionMs - cue.startMs > 30_000L) break
+            idx--
+        }
+        return null
     }
 
     private fun parseVtt(raw: String): List<CaptionCue> {

@@ -132,7 +132,7 @@ fun ChannelScreen(
             )
         }
 
-        items(uploads, key = { "upload_${it.id}" }) { video ->
+        items(uploads, key = { "upload_${it.id}" }, contentType = { "video_card" }) { video ->
             SubscriptionVideoCard(
                 video = video,
                 channel = channel,
@@ -458,6 +458,7 @@ fun SettingsScreen(
                                     loadUrl("https://m.youtube.com/")
                                 }
                             },
+                            onReset = {},
                             onRelease = { webView ->
                                 webView.stopLoading()
                                 webView.destroy()

@@ -135,7 +135,7 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(state.channels, key = { it.id }) { channel ->
+                    items(state.channels, key = { it.id }, contentType = { "channel_tile" }) { channel ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -171,7 +171,7 @@ fun LibraryScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(recentHistory, key = { "hist_${it.id}" }) { video ->
+                        items(recentHistory, key = { "hist_${it.id}" }, contentType = { "history_card" }) { video ->
                             WatchLaterCard(
                                 video = video,
                                 channel = state.channelFor(video.channelId),

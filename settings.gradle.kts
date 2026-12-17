@@ -14,6 +14,7 @@ dependencyResolutionManagement {
         maven(url = "https://jitpack.io") {
             content {
                 includeGroup("com.github.teamnewpipe")
+                includeGroup("com.github.TeamNewPipe")
             }
         }
     }

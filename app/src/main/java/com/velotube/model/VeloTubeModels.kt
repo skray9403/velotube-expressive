@@ -176,8 +176,16 @@ data class VeloTubeUiState(
             !isPlayerExpanded &&
             currentRoute !is VeloTubeRoute.Settings
 
+    private val channelsById: Map<String, Channel> by lazy {
+        channels.associateBy { it.id }
+    }
+
+    private val videosById: Map<String, Video> by lazy {
+        visibleVideos.associateBy { it.id }
+    }
+
     fun channelFor(channelId: String): Channel =
-        channels.firstOrNull { it.id == channelId } ?: channels.first()
+        channelsById[channelId] ?: channels.first()
 
     fun progressFor(videoId: String): Float =
         progressByVideoId[videoId] ?: 0f
@@ -186,7 +194,7 @@ data class VeloTubeUiState(
         visibleVideos.filter { progressFor(it.id) in 0.05f..0.95f }
 
     fun watchLaterVideos(): List<Video> =
-        watchLaterIds.mapNotNull { id -> visibleVideos.find { it.id == id } }
+        watchLaterIds.mapNotNull { id -> videosById[id] }
 
     fun filteredSubscriptions(): List<Video> = visibleVideos.filter { video ->
         when (activeFilter) {

@@ -136,7 +136,7 @@ class VeloTubePlaybackService : MediaSessionService() {
                         .buildUpon()
                         .remove(Player.COMMAND_SET_MEDIA_ITEM)
                         .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
-                        .remove(Player.COMMAND_SET_MEDIA_ITEMS_METADATA)
+                        .remove(Player.COMMAND_SET_PLAYLIST_METADATA)
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailablePlayerCommands(restrictedPlayerCommands)
