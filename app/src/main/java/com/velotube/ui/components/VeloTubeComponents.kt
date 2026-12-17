@@ -62,6 +62,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -330,6 +331,7 @@ fun ProfileAvatarBadge(
             .then(
                 if (onClick != null) {
                     Modifier
+                        .minimumInteractiveComponentSize()
                         .clickable(role = Role.Button, onClick = onClick)
                         .semantics { contentDescription = "Open settings" }
                 } else {
@@ -412,7 +414,7 @@ private fun SearchPillField(
             if (query.isNotEmpty()) {
                 IconButton(
                     onClick = { onQueryChange("") },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = VeloIcons.Close,
@@ -804,7 +806,7 @@ fun SubscriptionVideoCard(
             }
             IconButton(
                 onClick = onMenuClick,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = VeloIcons.MoreVert,
@@ -1387,7 +1389,7 @@ fun FloatingPipMiniPlayer(
                         onClick = onDismiss,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(32.dp)
+                            .size(40.dp)
                             .padding(2.dp)
                     ) {
                         Icon(
@@ -1405,7 +1407,7 @@ fun FloatingPipMiniPlayer(
                         color = Color.Black.copy(alpha = 0.55f),
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .size(40.dp)
+                            .size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(

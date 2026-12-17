@@ -300,7 +300,7 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodyLarge
                         )
                         Text(
-                            text = "AV1 uses Pixel 8a hardware decoding for sharper video at lower data use",
+                            text = "Hardware-decoded AV1 delivers sharper video using less data when supported",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -326,7 +326,8 @@ fun SettingsScreen(
                                         .weight(1f)
                                         .tactilePress(0.90f)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
+                                        .semantics { this.selected = selected }
+                                        .clickable(role = Role.RadioButton) {
                                             onUpdateSettings { it.copy(preferredVideoCodec = codec) }
                                         }
                                 ) {
@@ -368,7 +369,7 @@ fun SettingsScreen(
                 )
                 SegmentedToggleRow(
                     title = "Match display refresh rate",
-                    supportingText = "Snap screen Hz to an integer multiple of video fps",
+                    supportingText = "Adjust screen refresh rate to video frame rate to reduce judder",
                     checked = settings.matchDisplayRefreshRate,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(matchDisplayRefreshRate = checked) }

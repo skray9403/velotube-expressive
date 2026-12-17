@@ -68,10 +68,18 @@ fun LibraryScreen(
     onOpenVideo: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val recentHistory = state.visibleVideos.filter { state.progressFor(it.id) > 0f }
-    val likedVideos = state.visibleVideos.filter { it.id in state.likedIds }
-    val watchLaterVideos = state.watchLaterVideos()
-    val subscribedChannels = state.channels.filter { it.id in state.subscribedChannelIds }
+    val recentHistory = remember(state.visibleVideos, state.progressByVideoId) {
+        state.visibleVideos.filter { state.progressFor(it.id) > 0f }
+    }
+    val likedVideos = remember(state.visibleVideos, state.likedIds) {
+        state.visibleVideos.filter { it.id in state.likedIds }
+    }
+    val watchLaterVideos = remember(state.visibleVideos, state.watchLaterIds) {
+        state.watchLaterVideos()
+    }
+    val subscribedChannels = remember(state.channels, state.subscribedChannelIds) {
+        state.channels.filter { it.id in state.subscribedChannelIds }
+    }
 
     var selectedBucket by rememberSaveable { mutableStateOf<LibraryBucket?>(null) }
 
@@ -96,13 +104,13 @@ fun LibraryScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LibraryStatCard(
                         label = "Watch later",
-                        value = if (watchLaterVideos.isEmpty()) "—" else watchLaterVideos.size.toString(),
+                        value = watchLaterVideos.size.toString(),
                         onClick = { selectedBucket = LibraryBucket.WATCH_LATER },
                         modifier = Modifier.weight(1f)
                     )
                     LibraryStatCard(
                         label = "Liked videos",
-                        value = if (likedVideos.isEmpty()) "—" else likedVideos.size.toString(),
+                        value = likedVideos.size.toString(),
                         onClick = { selectedBucket = LibraryBucket.LIKED },
                         modifier = Modifier.weight(1f)
                     )
@@ -110,7 +118,7 @@ fun LibraryScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LibraryStatCard(
                         label = "Watch history",
-                        value = if (recentHistory.isEmpty()) "—" else recentHistory.size.toString(),
+                        value = recentHistory.size.toString(),
                         onClick = { selectedBucket = LibraryBucket.HISTORY },
                         modifier = Modifier.weight(1f)
                     )

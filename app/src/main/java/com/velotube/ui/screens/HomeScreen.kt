@@ -31,7 +31,9 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -138,17 +140,29 @@ fun HomeScreen(
                         ) {
                             Column(
                                 modifier = Modifier.padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "No videos match ${state.activeFilter.label}",
+                                    text = if (state.activeFilter == FeedFilter.ALL) {
+                                        "No videos loaded yet"
+                                    } else {
+                                        "No videos match ${state.activeFilter.label}"
+                                    },
                                     style = MaterialTheme.typography.titleSmall
                                 )
-                                Text(
-                                    text = "Open the 3-dot menu to switch filters.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        if (state.activeFilter == FeedFilter.ALL) {
+                                            onRefresh()
+                                        } else {
+                                            onSelectFilter(FeedFilter.ALL)
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        if (state.activeFilter == FeedFilter.ALL) "Refresh feed" else "Show all videos"
+                                    )
+                                }
                             }
                         }
                     }
@@ -210,7 +224,8 @@ fun HomeScreen(
                         }
                     },
                     modifier = Modifier
-                        .size(38.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(44.dp)
                         .tactilePress(0.88f)
                 ) {
                     Icon(
